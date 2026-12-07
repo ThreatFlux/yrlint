@@ -20,11 +20,17 @@ pub struct Config {
     pub name_pattern: Option<String>,
 
     /// Maximum number of strings per rule
-    #[serde(default = "default_max_strings")]
+    #[serde(
+        default = "default_max_strings",
+        deserialize_with = "deserialize_limit"
+    )]
     pub max_strings_per_rule: usize,
 
     /// Minimum length for string atoms to be efficient
-    #[serde(default = "default_min_atom_length")]
+    #[serde(
+        default = "default_min_atom_length",
+        deserialize_with = "deserialize_limit"
+    )]
     pub min_atom_length: usize,
 
     /// List of regex patterns to forbid (for performance reasons)
@@ -36,7 +42,10 @@ pub struct Config {
     pub allowed_modules: HashSet<String>,
 
     /// Maximum length of rule names
-    #[serde(default = "default_max_rule_name_length")]
+    #[serde(
+        default = "default_max_rule_name_length",
+        deserialize_with = "deserialize_limit"
+    )]
     pub max_rule_name_length: usize,
 
     /// Check for duplicate strings across different rules
@@ -56,7 +65,10 @@ pub struct Config {
     pub warn_large_loops: bool,
 
     /// Maximum recommended filesize value for loop bounds
-    #[serde(default = "default_loop_max_size")]
+    #[serde(
+        default = "default_loop_max_size",
+        deserialize_with = "deserialize_limit"
+    )]
     pub loop_max_size: usize,
 
     /// Check for rule complexity (condition depth/size)
@@ -64,7 +76,10 @@ pub struct Config {
     pub check_rule_complexity: bool,
 
     /// Maximum depth of nested conditions
-    #[serde(default = "default_max_condition_depth")]
+    #[serde(
+        default = "default_max_condition_depth",
+        deserialize_with = "deserialize_limit"
+    )]
     pub max_condition_depth: usize,
 
     /// Enforce YARA-X compatibility
@@ -95,6 +110,34 @@ impl Default for Config {
             check_rule_complexity: true,
             max_condition_depth: default_max_condition_depth(),
             enforce_yara_x: false,
+        }
+    }
+}
+
+// Existing YAML files may quote numeric limits. Keep accepting those inputs
+// when serde-saphyr treats quoted scalars as strings.
+fn deserialize_limit<'de, D>(deserializer: D) -> std::result::Result<usize, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Limit {
+        Number(usize),
+        Text(String),
+    }
+
+    match Limit::deserialize(deserializer)? {
+        Limit::Number(value) => Ok(value),
+        Limit::Text(value) => {
+            let value = value.trim();
+            if !value
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() || b"xXoO_+-".contains(&byte))
+            {
+                return Err(serde::de::Error::custom("expected an unsigned integer"));
+            }
+            serde_saphyr::from_str::<usize>(value).map_err(serde::de::Error::custom)
         }
     }
 }
@@ -201,4 +244,25 @@ pub fn write_default_config<P: AsRef<Path>>(path: P) -> Result<()> {
     fs::write(path, yaml).context("Failed to write default configuration file")?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_accepts_quoted_and_unquoted_numeric_limits() {
+        let config: Config = serde_saphyr::from_str(
+            "max_strings_per_rule: '125'\nmin_atom_length: 8\nmax_rule_name_length: '0x30'\n",
+        )
+        .expect("numeric limits");
+        assert_eq!(config.max_strings_per_rule, 125);
+        assert_eq!(config.min_atom_length, 8);
+        assert_eq!(config.max_rule_name_length, 48);
+        assert_eq!(config.max_condition_depth, default_max_condition_depth());
+        for value in ["invalid", "15 #comment", "-1"] {
+            let yaml = format!("max_strings_per_rule: '{value}'");
+            assert!(serde_saphyr::from_str::<Config>(&yaml).is_err());
+        }
+    }
 }
