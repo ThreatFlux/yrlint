@@ -44,6 +44,25 @@ max_strings_per_rule: 50
 }
 
 #[test]
+fn test_load_config_with_quoted_boolean_and_numeric_limits() {
+    let temp_dir = tempdir().unwrap();
+    let config_path = temp_dir.path().join("test_config.yml");
+    fs::write(
+        &config_path,
+        r#"warn_unused_strings: "false"
+max_strings_per_rule: "100"
+min_atom_length: 8
+"#,
+    )
+    .unwrap();
+
+    let config = load_config(&config_path).unwrap();
+    assert!(!config.warn_unused_strings);
+    assert_eq!(config.max_strings_per_rule, 100);
+    assert_eq!(config.min_atom_length, 8);
+}
+
+#[test]
 fn test_write_default_config() {
     let temp_dir = tempdir().unwrap();
     let config_path = temp_dir.path().join("default_config.yml");
