@@ -50,7 +50,7 @@ fn test_load_config_with_quoted_boolean_and_numeric_limits() {
     fs::write(
         &config_path,
         r#"warn_unused_strings: "false"
-max_strings_per_rule: "100"
+max_strings_per_rule: "125"
 min_atom_length: 8
 "#,
     )
@@ -58,7 +58,7 @@ min_atom_length: 8
 
     let config = load_config(&config_path).unwrap();
     assert!(!config.warn_unused_strings);
-    assert_eq!(config.max_strings_per_rule, 100);
+    assert_eq!(config.max_strings_per_rule, 125);
     assert_eq!(config.min_atom_length, 8);
 }
 
