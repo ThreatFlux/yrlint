@@ -20,7 +20,7 @@ include = ["/src", "/Cargo.toml", "/Cargo.lock", "/README.md", "/CHANGELOG.md", 
 # Configuration and serialization
 serde = { version = "1.0.229", features = ["derive"] }
 # Keep the 2.x YAML configuration grammar for existing files.
-serde-saphyr = "2.2.0"
+serde-saphyr = "3.0.0"
 serde_json = "1.0.157"
 
 # CLI arguments parsing
