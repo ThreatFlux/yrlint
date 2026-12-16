@@ -13,10 +13,6 @@ updates:
     directory: /
     patterns: ["*"]
     multi-ecosystem-group: nightly-dependencies
-    ignore:
-      # Existing configs rely on 2.x parsing quoted booleans and numeric limits.
-      - dependency-name: "serde-saphyr"
-        update-types: ["version-update:semver-major"]
     # Version updates wait a week after an upstream release, so a compromised or
     # quickly yanked release is not proposed at once. Security updates are not
     # delayed by this setting.
