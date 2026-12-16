@@ -274,9 +274,9 @@ dependencies = [
 
 [[package]]
 name = "granit-parser"
-version = "2.2.0"
+version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9bd04d0d9c7079b416b458d2317aea4aa964c81938cb7c20f559758c4f422dc8"
+checksum = "bfca8de6ceb4723d6793dd7af8e5afbcff4232e619b4314bb060ed80e36e477c"
 dependencies = [
  "arraydeque",
  "smallvec",
@@ -506,9 +506,9 @@ dependencies = [
 
 [[package]]
 name = "serde-saphyr"
-version = "2.2.0"
+version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "969cde0349344dbbf58b5f9badbfb8f806db13969364eb8007c057ef687007d9"
+checksum = "5587fbafefea75483aab6909a20bb990d235b20b98e9d021e41c761cc9b38d02"
 dependencies = [
  "annotate-snippets",
  "base64",
@@ -642,9 +642,9 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "walkdir"
-version = "3.0.0"
+version = "3.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05d7cdb816457d06cd03c1acc71e66b07779ebd36f79365ba39d11f67e2f4886"
+checksum = "d99cfc326f8bdfc7d9b8db9c2f02873a493eb56853f75a568893b4a9eaa843c2"
 dependencies = [
  "cc",
  "libc",

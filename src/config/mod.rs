@@ -20,11 +20,14 @@ pub struct Config {
     pub name_pattern: Option<String>,
 
     /// Maximum number of strings per rule
-    #[serde(default = "default_max_strings")]
+    #[serde(default = "default_max_strings", deserialize_with = "lenient::usize")]
     pub max_strings_per_rule: usize,
 
     /// Minimum length for string atoms to be efficient
-    #[serde(default = "default_min_atom_length")]
+    #[serde(
+        default = "default_min_atom_length",
+        deserialize_with = "lenient::usize"
+    )]
     pub min_atom_length: usize,
 
     /// List of regex patterns to forbid (for performance reasons)
@@ -36,39 +39,45 @@ pub struct Config {
     pub allowed_modules: HashSet<String>,
 
     /// Maximum length of rule names
-    #[serde(default = "default_max_rule_name_length")]
+    #[serde(
+        default = "default_max_rule_name_length",
+        deserialize_with = "lenient::usize"
+    )]
     pub max_rule_name_length: usize,
 
     /// Check for duplicate strings across different rules
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::bool")]
     pub check_cross_rule_duplicates: bool,
 
     /// Warn about unused strings (not referenced in condition)
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "lenient::bool")]
     pub warn_unused_strings: bool,
 
     /// Check condition order (filesize and cheap checks first)
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "lenient::bool")]
     pub check_condition_order: bool,
 
     /// Warn about loops with large iteration ranges
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "lenient::bool")]
     pub warn_large_loops: bool,
 
     /// Maximum recommended filesize value for loop bounds
-    #[serde(default = "default_loop_max_size")]
+    #[serde(default = "default_loop_max_size", deserialize_with = "lenient::usize")]
     pub loop_max_size: usize,
 
     /// Check for rule complexity (condition depth/size)
-    #[serde(default = "default_true")]
+    #[serde(default = "default_true", deserialize_with = "lenient::bool")]
     pub check_rule_complexity: bool,
 
     /// Maximum depth of nested conditions
-    #[serde(default = "default_max_condition_depth")]
+    #[serde(
+        default = "default_max_condition_depth",
+        deserialize_with = "lenient::usize"
+    )]
     pub max_condition_depth: usize,
 
     /// Enforce YARA-X compatibility
-    #[serde(default)]
+    #[serde(default, deserialize_with = "lenient::bool")]
     pub enforce_yara_x: bool,
 }
 
@@ -201,4 +210,69 @@ pub fn write_default_config<P: AsRef<Path>>(path: P) -> Result<()> {
     fs::write(path, yaml).context("Failed to write default configuration file")?;
 
     Ok(())
+}
+
+/// Lenient scalar readers for config fields.
+///
+/// serde-saphyr 3 treats quoted YAML scalars as strings, so `"false"` or `"125"`
+/// no longer fill a `bool` or `usize` field on their own. These helpers keep
+/// accepting the quoted spellings that earlier releases read, alongside plain
+/// YAML booleans and integers.
+mod lenient {
+    use serde::de::{self, Deserializer, Unexpected, Visitor};
+    use std::fmt;
+
+    pub fn usize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
+        struct UsizeVisitor;
+
+        impl Visitor<'_> for UsizeVisitor {
+            type Value = usize;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a non-negative integer or a quoted integer")
+            }
+
+            fn visit_u64<E: de::Error>(self, v: u64) -> Result<usize, E> {
+                usize::try_from(v).map_err(|_| E::invalid_value(Unexpected::Unsigned(v), &self))
+            }
+
+            fn visit_i64<E: de::Error>(self, v: i64) -> Result<usize, E> {
+                usize::try_from(v).map_err(|_| E::invalid_value(Unexpected::Signed(v), &self))
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<usize, E> {
+                v.trim()
+                    .parse()
+                    .map_err(|_| E::invalid_value(Unexpected::Str(v), &self))
+            }
+        }
+
+        deserializer.deserialize_any(UsizeVisitor)
+    }
+
+    pub fn bool<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+        struct BoolVisitor;
+
+        impl Visitor<'_> for BoolVisitor {
+            type Value = bool;
+
+            fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+                f.write_str("a boolean or a quoted boolean")
+            }
+
+            fn visit_bool<E: de::Error>(self, v: bool) -> Result<bool, E> {
+                Ok(v)
+            }
+
+            fn visit_str<E: de::Error>(self, v: &str) -> Result<bool, E> {
+                match v.trim().to_ascii_lowercase().as_str() {
+                    "true" | "yes" | "on" => Ok(true),
+                    "false" | "no" | "off" => Ok(false),
+                    _ => Err(E::invalid_value(Unexpected::Str(v), &self)),
+                }
+            }
+        }
+
+        deserializer.deserialize_any(BoolVisitor)
+    }
 }
