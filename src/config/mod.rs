@@ -217,10 +217,51 @@ pub fn write_default_config<P: AsRef<Path>>(path: P) -> Result<()> {
 /// serde-saphyr 3 treats quoted YAML scalars as strings, so `"false"` or `"125"`
 /// no longer fill a `bool` or `usize` field on their own. These helpers keep
 /// accepting the quoted spellings that earlier releases read, alongside plain
-/// YAML booleans and integers.
+/// YAML booleans and integers. The accepted spellings are those of serde-saphyr
+/// 2.2.0's `parse_yaml11_bool` and `parse_int_unsigned`.
 mod lenient {
     use serde::de::{self, Deserializer, Unexpected, Visitor};
     use std::fmt;
+
+    /// Strip the padding YAML allows around a scalar.
+    fn trim(s: &str) -> &str {
+        s.trim_matches([' ', '\t', '\r', '\n'])
+    }
+
+    /// Parse an integer with an optional `+`, an optional `0x`, `0o` or `0b`
+    /// prefix, and single underscores between digits.
+    ///
+    /// Zero-padded decimals such as `010` are rejected because YAML 1.1 reads
+    /// them as octal.
+    fn parse_usize(s: &str) -> Option<usize> {
+        let s = trim(s);
+        let s = s.strip_prefix('+').unwrap_or(s);
+        let (radix, digits) = match s.get(..2) {
+            Some("0x" | "0X") => (16, &s[2..]),
+            Some("0o" | "0O") => (8, &s[2..]),
+            Some("0b" | "0B") => (2, &s[2..]),
+            _ => (10, s),
+        };
+        if radix == 10 && digits.len() > 1 && digits.starts_with('0') {
+            return None;
+        }
+        let well_formed = digits
+            .split('_')
+            .all(|group| !group.is_empty() && group.chars().all(|c| c.is_digit(radix)));
+        if !well_formed {
+            return None;
+        }
+        usize::from_str_radix(&digits.replace('_', ""), radix).ok()
+    }
+
+    /// Parse a YAML 1.1 boolean in any letter case.
+    fn parse_bool(s: &str) -> Option<bool> {
+        match trim(s).to_ascii_lowercase().as_str() {
+            "true" | "yes" | "on" | "y" => Some(true),
+            "false" | "no" | "off" | "n" => Some(false),
+            _ => None,
+        }
+    }
 
     pub fn usize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<usize, D::Error> {
         struct UsizeVisitor;
@@ -241,9 +282,7 @@ mod lenient {
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<usize, E> {
-                v.trim()
-                    .parse()
-                    .map_err(|_| E::invalid_value(Unexpected::Str(v), &self))
+                parse_usize(v).ok_or_else(|| E::invalid_value(Unexpected::Str(v), &self))
             }
         }
 
@@ -265,11 +304,7 @@ mod lenient {
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<bool, E> {
-                match v.trim().to_ascii_lowercase().as_str() {
-                    "true" | "yes" | "on" => Ok(true),
-                    "false" | "no" | "off" => Ok(false),
-                    _ => Err(E::invalid_value(Unexpected::Str(v), &self)),
-                }
+                parse_bool(v).ok_or_else(|| E::invalid_value(Unexpected::Str(v), &self))
             }
         }
 
