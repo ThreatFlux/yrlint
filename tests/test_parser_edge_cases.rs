@@ -387,3 +387,38 @@ fn test_rules_can_start_anywhere_on_a_line() {
     assert_eq!(parsed[3].modifiers, ["global", "private"]);
     assert_eq!(parsed[2].tags, ["tag"]);
 }
+
+#[test]
+fn test_parse_rejects_unfinished_literals_and_comments() {
+    let start = "rule test_rule { meta: description=\"d\" ";
+    for unfinished in [
+        r#"condition: "ok" == "unterminated }"#,
+        r#"condition: "ok" == "unterminated \"}"#,
+        "strings: $a = { 90 91 // }",
+        "strings: $a = { 90 91 /* }",
+        "strings: $a = /unterminated }",
+        "condition: true } /* unterminated }",
+        r#"condition: true } import "pe"#,
+        // A literal ends on its line, so a delimiter in the next rule does not close it
+        "condition: \"unterminated }\nrule second { condition: \"a\" == \"a\" }",
+        "strings: $a = /unterminated }\nrule second { strings: $a = /a/ condition: $a }",
+    ] {
+        for newline in ["", "\n"] {
+            let content = format!("{start}{unfinished}{newline}");
+            let error = parse_content(&content, "test.yar")
+                .expect_err(&content)
+                .to_string();
+            assert!(error.contains("line 1"), "{error}");
+        }
+    }
+
+    // Literals and comments that end with the file are complete
+    for complete in [
+        r#"condition: true } import "pe""#,
+        "condition: true } /* } */",
+        "condition: true } // it's \"1/2",
+    ] {
+        let content = format!("{start}{complete}");
+        assert_eq!(parse_content(&content, "test.yar").unwrap().len(), 1);
+    }
+}

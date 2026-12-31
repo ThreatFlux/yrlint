@@ -104,6 +104,12 @@ fn is_escaped(bytes: &[u8], index: usize) -> bool {
 /// The result has the same length and line breaks as `source`, so offsets into
 /// one are valid in the other, and names or keywords found in it are real code.
 pub(crate) fn mask_literals(source: &str) -> String {
+    mask_source(source).0
+}
+
+/// Mask `source` like `mask_literals`, and return the offset of a literal or
+/// comment without an end too. All text after that offset is blank.
+fn mask_source(source: &str) -> (String, Option<usize>) {
     let bytes = source.as_bytes();
     let mut masked: Vec<u8> = bytes
         .iter()
@@ -112,6 +118,7 @@ pub(crate) fn mask_literals(source: &str) -> String {
     // Last code byte, which tells a hex string from other braces
     let mut previous = 0;
     let mut index = 0;
+    let mut unfinished = None;
 
     while index < bytes.len() {
         let start = index;
@@ -120,45 +127,37 @@ pub(crate) fn mask_literals(source: &str) -> String {
 
         // Blank from `start` to `index`, and keep the delimiters of a literal
         let mut is_literal = true;
-        match bytes[start] {
+        let end = match bytes[start] {
             b'/' if next == Some(&b'/') => {
-                index = skip_line_comment(bytes, start);
                 is_literal = false;
+                Some(skip_line_comment(bytes, start))
             }
             b'/' if next == Some(&b'*') => {
-                index = skip_block_comment(bytes, start);
                 is_literal = false;
+                skip_block_comment(bytes, start)
             }
-            b'"' => index = skip_literal(bytes, start),
-            // A regex ends on its line; any other slash is not a literal
-            b'/' if !bytes[index..skip_literal(bytes, start)].contains(&b'\n') => {
-                index = skip_literal(bytes, start);
-            }
-            b'{' if previous == b'=' => {
-                while index < bytes.len() && bytes[index] != b'}' {
-                    index = match (bytes[index], bytes.get(index + 1)) {
-                        (b'/', Some(b'/')) => skip_line_comment(bytes, index),
-                        (b'/', Some(b'*')) => skip_block_comment(bytes, index),
-                        _ => index + 1,
-                    };
-                }
-                index += 1;
-            }
+            b'"' | b'/' => skip_literal(bytes, start),
+            b'{' if previous == b'=' => skip_hex_string(bytes, start),
             byte => {
                 if !byte.is_ascii_whitespace() {
                     previous = byte;
                 }
                 continue;
             }
-        }
-
-        index = index.min(bytes.len());
-        let blank = if is_literal {
-            previous = bytes[index - 1];
-            start + 1..index - 1
-        } else {
-            start..index
         };
+
+        let blank = match end {
+            Some(end) if is_literal => {
+                previous = bytes[end - 1];
+                start + 1..end - 1
+            }
+            Some(end) => start..end,
+            None => {
+                unfinished = Some(start);
+                start..bytes.len()
+            }
+        };
+        index = end.unwrap_or(bytes.len());
         if let Some(range) = masked.get_mut(blank) {
             for byte in range.iter_mut().filter(|byte| **byte != b'\n') {
                 *byte = b' ';
@@ -166,17 +165,34 @@ pub(crate) fn mask_literals(source: &str) -> String {
         }
     }
 
-    String::from_utf8(masked).expect("masked text is ASCII")
+    let masked = String::from_utf8(masked).expect("masked text is ASCII");
+    (masked, unfinished)
 }
 
-/// Return the index after the string or regex at `start`
-fn skip_literal(bytes: &[u8], start: usize) -> usize {
-    (start + 1..bytes.len())
+/// Return the index after the string or regex at `start`, which has to end on its line
+fn skip_literal(bytes: &[u8], start: usize) -> Option<usize> {
+    let line_end = skip_line_comment(bytes, start);
+
+    (start + 1..line_end)
         .find(|&index| bytes[index] == bytes[start] && !is_escaped(bytes, index))
-        .map_or(bytes.len(), |end| end + 1)
+        .map(|end| end + 1)
 }
 
-/// Return the index of the line break that ends the comment at `start`
+/// Return the index after the hex string at `start`, which can contain comments
+fn skip_hex_string(bytes: &[u8], start: usize) -> Option<usize> {
+    let mut index = start + 1;
+
+    loop {
+        index = match (bytes.get(index)?, bytes.get(index + 1)) {
+            (b'}', _) => return Some(index + 1),
+            (b'/', Some(b'/')) => skip_line_comment(bytes, index),
+            (b'/', Some(b'*')) => skip_block_comment(bytes, index)?,
+            _ => index + 1,
+        };
+    }
+}
+
+/// Return the index of the line break after `start`, which ends a line comment
 fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
     bytes[start..]
         .iter()
@@ -185,11 +201,11 @@ fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
 }
 
 /// Return the index after the block comment at `start`
-fn skip_block_comment(bytes: &[u8], start: usize) -> usize {
+fn skip_block_comment(bytes: &[u8], start: usize) -> Option<usize> {
     bytes[start + 2..]
         .windows(2)
         .position(|pair| pair == b"*/")
-        .map_or(bytes.len(), |length| start + length + 4)
+        .map(|length| start + length + 4)
 }
 
 /// Find the contents of a rule section (`meta`, `strings` or `condition`),
@@ -249,6 +265,12 @@ pub(crate) fn find_imports(content: &str, masked: &str) -> Vec<(String, usize)> 
         .collect()
 }
 
+/// Check if a file has `include` directives; `masked` is its content from
+/// `mask_literals`
+pub(crate) fn has_includes(masked: &str) -> bool {
+    Regex::new(r#"\binclude\s*""#).unwrap().is_match(masked)
+}
+
 /// Parse a YARA rule file
 pub fn parse_file<P: AsRef<Path>>(path: P) -> Result<Vec<Rule>> {
     let path = path.as_ref();
@@ -293,7 +315,14 @@ pub(crate) fn parse_with_ranges(
     };
 
     // Extract modules (imported)
-    let masked = mask_literals(content);
+    let (masked, unfinished) = mask_source(content);
+    if let Some(offset) = unfinished {
+        return Err(ParseError::ParseError(format!(
+            "Unterminated string or comment on line {}",
+            line_at(content, offset)
+        ))
+        .into());
+    }
     let modules: Vec<_> = find_imports(content, &masked)
         .into_iter()
         .map(|(module, _)| module)
@@ -325,11 +354,9 @@ pub(crate) fn parse_with_ranges(
         }
 
         if depth != 0 {
-            return Err(ParseError::ParseError(format!(
-                "Rule '{}' has an unterminated string, comment, or unbalanced braces",
-                name
-            ))
-            .into());
+            return Err(
+                ParseError::ParseError(format!("Rule '{}' has unbalanced braces", name)).into(),
+            );
         }
 
         let close_brace = index - 1;

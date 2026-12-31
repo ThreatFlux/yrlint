@@ -56,11 +56,9 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     for string in &rule.strings {
         // Check for short text strings
         if string.string_type == StringType::Text {
-            let value = &string.value;
-            // Remove quotes if present
-            let clean_value = value.trim_matches('"');
+            let text = text_bytes(&string.value);
 
-            if clean_value.len() < config.min_atom_length {
+            if text.len() < config.min_atom_length {
                 issues.push(LintIssue {
                     rule_name: rule.name.clone(),
                     file_path: rule.source_file.display().to_string(),
@@ -70,7 +68,7 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
                     message: format!(
                         "String '{}' is too short: {} bytes (min {})",
                         string.identifier,
-                        clean_value.len(),
+                        text.len(),
                         config.min_atom_length
                     ),
                     suggested_fix: None, // No automatic fix, need more context
@@ -78,7 +76,7 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
             }
 
             // Check for nocase on short strings (could be inefficient)
-            if clean_value.len() < 6 && string.modifiers.contains(&"nocase".to_string()) {
+            if text.len() < 6 && string.modifiers.contains(&"nocase".to_string()) {
                 issues.push(LintIssue {
                     rule_name: rule.name.clone(),
                     file_path: rule.source_file.display().to_string(),
@@ -94,22 +92,19 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
             }
 
             // Check for repeated bytes (like "AAAA")
-            if clean_value.len() >= 3 {
-                let first_char = clean_value.chars().next().unwrap();
-                if clean_value.chars().all(|c| c == first_char) {
-                    issues.push(LintIssue {
-                        rule_name: rule.name.clone(),
-                        file_path: rule.source_file.display().to_string(),
-                        line: rule.line_number,
-                        severity: IssueSeverity::Warning,
-                        code: "REPEATED_BYTES".to_string(),
-                        message: format!(
-                            "String '{}' contains only repeated bytes and may match too frequently",
-                            string.identifier
-                        ),
-                        suggested_fix: None, // No automatic fix, need more context
-                    });
-                }
+            if text.len() >= 3 && text.iter().all(|byte| *byte == text[0]) {
+                issues.push(LintIssue {
+                    rule_name: rule.name.clone(),
+                    file_path: rule.source_file.display().to_string(),
+                    line: rule.line_number,
+                    severity: IssueSeverity::Warning,
+                    code: "REPEATED_BYTES".to_string(),
+                    message: format!(
+                        "String '{}' contains only repeated bytes and may match too frequently",
+                        string.identifier
+                    ),
+                    suggested_fix: None, // No automatic fix, need more context
+                });
             }
         }
 
@@ -236,4 +231,36 @@ fn make_string_private(rule: &Rule, string_id: &str) -> Option<String> {
     let mut source = rule.source.clone();
     source.replace_range(start..start + string_id.len(), &private_id);
     Some(source)
+}
+
+/// Return the bytes that a text string matches, with its escape sequences
+/// decoded and without its quotes, if present
+fn text_bytes(value: &str) -> Vec<u8> {
+    let value = value
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+        .unwrap_or(value);
+    let mut text = Vec::new();
+    let mut rest = value.as_bytes();
+
+    while let [byte, tail @ ..] = rest {
+        let (decoded, length) = match (byte, tail) {
+            (b'\\', [b'x', digits @ ..]) => {
+                let code = digits
+                    .get(..2)
+                    .and_then(|digits| std::str::from_utf8(digits).ok())
+                    .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+                code.map_or((b'\\', 1), |code| (code, 4))
+            }
+            (b'\\', [b'n', ..]) => (b'\n', 2),
+            (b'\\', [b'r', ..]) => (b'\r', 2),
+            (b'\\', [b't', ..]) => (b'\t', 2),
+            (b'\\', [escaped, ..]) => (*escaped, 2),
+            _ => (*byte, 1),
+        };
+        text.push(decoded);
+        rest = &rest[length..];
+    }
+
+    text
 }

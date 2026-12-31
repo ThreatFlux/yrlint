@@ -1,6 +1,6 @@
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
-use crate::parser::{find_imports, mask_literals, Rule};
+use crate::parser::{find_imports, has_includes, mask_literals, Rule};
 use regex::Regex;
 use std::path::Path;
 
@@ -222,13 +222,21 @@ fn check_allowed_modules(
 }
 
 /// Check for modules that a file imports but none of its rules use
+///
+/// The rules of an included file can use the imports too, and they are not read
+/// here, so a file with an `include` gets no issue.
 pub fn check_unused_imports(file_path: &Path, content: &str, rules: &[Rule]) -> Vec<LintIssue> {
+    let masked = mask_literals(content);
+    if has_includes(&masked) {
+        return Vec::new();
+    }
+
     let conditions: Vec<_> = rules
         .iter()
         .map(|rule| mask_literals(&rule.condition))
         .collect();
 
-    find_imports(content, &mask_literals(content))
+    find_imports(content, &masked)
         .into_iter()
         .filter(|(module, _)| {
             let usage = Regex::new(&format!(r"\b{}\s*\.", regex::escape(module))).unwrap();

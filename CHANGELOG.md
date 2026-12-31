@@ -28,7 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `UNUSED_STRING` resolves `them` and sets such as `$a*`, so it no longer reports
   strings that are used.
 - `UNDEFINED_STRING` and `UNUSED_IMPORT` are reported. They never were before.
-  `UNDEFINED_STRING` is an error, so a rule that has one now fails the run.
+  `UNDEFINED_STRING` is an error, so a rule that has one now fails the run. A
+  file with an `include` gets no `UNUSED_IMPORT`, because the included rules may
+  use the module. The text output lists it under "File-level issues" with its line.
 - `--fix` edits a rule at its own position in the file. It used to edit the first
   copy of the rule's text, which could be in a comment or in a string.
 - Comments, commented-out rules and the contents of literals are no longer read
@@ -37,6 +39,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer cause issues such as `UNBALANCED_PARENTHESES`.
 - Metadata and string values with an escaped quote or slash are read to their
   end. Length and regex checks used to see only the part before it.
+- A string, regex, hex string or comment without an end is a parse error that
+  names its line. A `}` in its last characters could close the rule before.
+- `SHORT_STRING`, `NOCASE_ON_SHORT_STRING` and `REPEATED_BYTES` count an escape
+  sequence such as `\x90` as the one byte that it matches.
 - The line number of a `private` or `global` rule is that of the rule, not of the
   blank lines and comments above it.
 - The advice to replace `pe.is_pe` gives `uint16(0) == 0x5A4D`. The earlier

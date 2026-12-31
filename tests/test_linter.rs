@@ -534,3 +534,36 @@ fn test_rules_after_a_comment_or_indentation_are_linted_and_fixed() {
         assert!(fixed.contains(prefix) || prefix.contains("rule"), "{fixed}");
     }
 }
+
+#[test]
+fn test_unused_import_is_not_reported_with_includes() {
+    let rule = rule_with("        $a = \"text\"", "$a");
+    for (prefix, count) in [
+        ("import \"pe\"\ninclude \"other.yar\"\n", 0),
+        ("include \"./other.yar\"\nimport \"pe\"\n", 0),
+        ("import \"pe\"\n// include \"other.yar\"\n", 1),
+        ("import \"pe\"\n", 1),
+    ] {
+        let (results, _) = lint_content(&format!("{prefix}{rule}"), false);
+        assert_eq!(messages(&results, "UNUSED_IMPORT").len(), count, "{prefix}");
+    }
+}
+
+#[test]
+fn test_text_string_checks_count_the_bytes_that_match() {
+    for (value, short, repeated) in [
+        (r"\x90\x91", true, false),
+        (r"\n\n\n", true, true),
+        (r#"a\\\""#, true, false),
+        (r"\x90\x90\x90\x90", false, true),
+        (r"\x4D\x5a\x90\x00", false, false),
+        (r#"\"\"\"\""#, false, true),
+        ("abcd", false, false),
+    ] {
+        let content = rule_with(&format!("        $a = \"{value}\""), "$a");
+        let (results, _) = lint_content(&content, false);
+        let short_found = !messages(&results, "SHORT_STRING").is_empty();
+        let repeated_found = !messages(&results, "REPEATED_BYTES").is_empty();
+        assert_eq!((short_found, repeated_found), (short, repeated), "{value}");
+    }
+}
