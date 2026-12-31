@@ -233,7 +233,8 @@ YRLint checks for a wide range of issues, including:
 - Inefficient condition ordering
 - Overly complex conditions
 - Use of disallowed modules
-- Modules that a file imports but none of its rules use
+- Modules that a file imports but none of its rules use. A file with an `include`
+  is not checked, because the included rules may use the module
 - Use of `pe.is_pe` where a file header check is enough
 
 ## Exit Codes

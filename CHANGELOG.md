@@ -21,10 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Rules that are indented, or that follow a comment or another rule on the same
   line, are linted. They were skipped without a message.
-- `--fix` makes an unused string private, renames `desc`, `author_name` and
-  `created`, and puts an added metadata field on its own line. The number of fixed
-  issues counts only changes that were made, and a fix for one of two rules with
-  the same name no longer overwrites the other.
+- `--fix` renames an unused string `$name` to `$_name`, unless that name is taken
+  or a set in the condition, such as `$_*`, would include it. It also renames
+  `desc`, `author_name` and `created`, and puts an added metadata field on its own
+  line. The number of fixed issues counts only changes that were made, and a fix
+  for one of two rules with the same name no longer overwrites the other.
 - `UNUSED_STRING` resolves `them` and sets such as `$a*`, so it no longer reports
   strings that are used.
 - `UNDEFINED_STRING` and `UNUSED_IMPORT` are reported. They never were before.
