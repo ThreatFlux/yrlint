@@ -507,6 +507,46 @@ fn test_duplicate_modifier_fix_only_edits_code() {
 }
 
 #[test]
+fn test_duplicate_modifiers_are_found_with_any_separator() {
+    let rule =
+        "rule example_rule { meta: description = \"d\" author = \"a\" date = \"d\" condition: true }\n";
+    for (header, expected) in [
+        ("private  private ", "private  "),
+        ("private\tprivate\t", "private\t"),
+        ("private\r\nprivate ", "private\r\n"),
+        ("private global private ", "private global "),
+        ("private /* private */ private ", "private /* private */ "),
+        (
+            "private // one\nprivate // two\n",
+            "private // one\n// two\n",
+        ),
+        ("private private\tprivate ", "private "),
+    ] {
+        let (codes, fixed_count, fixed) = lint_yara_x(&format!("{header}{rule}"));
+        assert_eq!(codes, ["YARA_X_DUPLICATE_MODIFIER"], "{header:?}");
+        assert_eq!(fixed_count, 1, "{header:?}");
+        assert_eq!(fixed, format!("{expected}{rule}"), "{header:?}");
+    }
+
+    for header in ["private global ", "global /* global */ private "] {
+        let (codes, _, _) = lint_yara_x(&format!("{header}{rule}"));
+        assert!(codes.is_empty(), "{header:?}: {codes:?}");
+    }
+}
+
+#[test]
+fn test_base64_length_counts_the_bytes_that_match() {
+    for (value, count) in [(r"\x90\x91", 1), (r"\x90\x91\x92", 0), ("ab", 1)] {
+        let content = rule_with(&format!("        $a = \"{value}\" base64"), "$a");
+        let (codes, _, _) = lint_yara_x(&content);
+        let found = codes
+            .iter()
+            .filter(|code| *code == "YARA_X_BASE64_TOO_SHORT");
+        assert_eq!(found.count(), count, "{value}");
+    }
+}
+
+#[test]
 fn test_checks_ignore_comments_and_literals() {
     let content = rule_with(
         "        $a = \"text (\" // ( { [-1]\n        $b = /[-a-z]long\\(/\n        $c = { 90 91 92 /* ?? ?? ?? ?????????? */ 93 }",

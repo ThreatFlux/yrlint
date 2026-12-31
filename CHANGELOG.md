@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   names its line. A `}` in its last characters could close the rule before.
 - `SHORT_STRING`, `NOCASE_ON_SHORT_STRING` and `REPEATED_BYTES` count an escape
   sequence such as `\x90` as the one byte that it matches.
+- A repeated `private` or `global` rule modifier is found with any space, comment
+  or other modifier in between. `YARA_X_BASE64_TOO_SHORT` is reported, which it
+  never was before.
 - The line number of a `private` or `global` rule is that of the rule, not of the
   blank lines and comments above it.
 - The advice to replace `pe.is_pe` gives `uint16(0) == 0x5A4D`. The earlier

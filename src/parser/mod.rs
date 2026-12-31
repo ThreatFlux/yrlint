@@ -479,7 +479,7 @@ fn extract_strings(
         // The start of a definition: $id = and the opening delimiter of its value
         let definition_pattern = compile(r#"\$([a-zA-Z0-9_]*)\s*=\s*(["/{])"#)?;
         // Text strings: "text" modifiers
-        let text_pattern = compile(r#"^"([^"]*)"\s*([a-z\s]*)"#)?;
+        let text_pattern = compile(r#"^"([^"]*)"\s*([a-z0-9\s]*)"#)?;
         // Hex strings: { bytes }
         let hex_pattern = compile(r"^\{([^}]*)\}")?;
         // Regex strings: /regex/ modifiers

@@ -1,3 +1,4 @@
+use super::check_strings::text_bytes;
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{mask_literals, Rule};
@@ -56,12 +57,10 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
 
     // Check for base64 modifiers on strings less than 3 bytes
     for string in &rule.strings {
-        if string.modifiers.contains(&"base64".to_string()) {
-            // Extract actual string length (simplified)
-            let value = &string.value;
-            let clean_value = value.trim_matches('"');
+        if string.modifiers.iter().any(|m| m.starts_with("base64")) {
+            let length = text_bytes(&string.value).len();
 
-            if clean_value.len() < 3 {
+            if length < 3 {
                 issues.push(LintIssue {
                     rule_name: rule.name.clone(),
                     file_path: rule.source_file.display().to_string(),
@@ -70,7 +69,7 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
                     code: "YARA_X_BASE64_TOO_SHORT".to_string(),
                     message: format!(
                         "YARA-X requires base64 modifiers only on strings >= 3 bytes (found {})",
-                        clean_value.len()
+                        length
                     ),
                     suggested_fix: None, // Would need to modify the string or remove the modifier
                 });
@@ -79,17 +78,23 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
     }
 }
 
-/// Replace each run of a modifier with one, or return `None` if there is no run
+/// Remove every use of a modifier but the first from the text before `rule`, or
+/// return `None` if there is only one
 fn remove_duplicate_modifiers(source: &str, masked: &str, modifier: &str) -> Option<String> {
-    let run = Regex::new(&format!(r"\b{modifier}((?: {modifier})+)\b")).unwrap();
-    let duplicates: Vec<_> = run
-        .captures_iter(masked)
-        .filter_map(|cap| Some(cap.get(1)?.range()))
+    let header = &masked[..Regex::new(r"\brule\b").unwrap().find(masked)?.start()];
+    let duplicates: Vec<_> = Regex::new(&format!(r"\b{modifier}\b"))
+        .unwrap()
+        .find_iter(header)
+        .skip(1)
+        .map(|duplicate| duplicate.range())
         .collect();
 
     let mut fixed_source = source.to_string();
     for range in duplicates.iter().rev() {
-        fixed_source.replace_range(range.clone(), "");
+        // Take the space after it too, because a line break before it can end a comment
+        let rest = &source[range.end..];
+        let space = rest.len() - rest.trim_start().len();
+        fixed_source.replace_range(range.start..range.end + space, "");
     }
 
     (!duplicates.is_empty()).then_some(fixed_source)

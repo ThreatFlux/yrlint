@@ -235,7 +235,7 @@ fn make_string_private(rule: &Rule, string_id: &str) -> Option<String> {
 
 /// Return the bytes that a text string matches, with its escape sequences
 /// decoded and without its quotes, if present
-fn text_bytes(value: &str) -> Vec<u8> {
+pub(super) fn text_bytes(value: &str) -> Vec<u8> {
     let value = value
         .strip_prefix('"')
         .and_then(|value| value.strip_suffix('"'))

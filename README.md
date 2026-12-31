@@ -140,7 +140,7 @@ YRLint stops before it checks or fixes anything.
 - renames an unused string `$name` to `$_name`, which tells YARA and YRLint that
   it is unused on purpose. It leaves the string alone if `$_name` is taken or if
   a set in the condition, such as `$_*`, would include it
-- removes duplicate `private` or `global` modifiers when `enforce_yara_x` is on
+- removes repeated `private` or `global` rule modifiers when `enforce_yara_x` is on
 
 Each run applies one fix per rule, so run it again until it reports no fixed
 issues, and review the result before you commit it.
