@@ -595,6 +595,25 @@ fn test_loop_ranges() {
             "$a and for any i in (0..(filesize >> 31) >> 21) : ( i > 0 )",
             Some("LARGE_LOOP_RANGE"),
         ),
+        // The size of the file can also be part of a number with any sign
+        (
+            "$a and for any i in (0..(filesize - #a) >> 62) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..((filesize - #a) >> 31) >> 31) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize - #a) \\ 0x4000000000000000) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize - #a) >> 52) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        // The start of a range that can be any number counts as 0 or more
+        ("$a and for any i in (1..#a) : ( for any j in ((i - #a) >> 1..100) : ( j > 0 ) )", None),
         // So do divisions
         (
             "$a and for any i in (0..(filesize \\ 0x80000000) \\ 0x80000000) : ( i > 0 )",
@@ -1161,8 +1180,7 @@ fn test_spaces_do_not_hide_checks() {
     for at_least_one in [
         "filesize | 1",
         "1 | filesize",
-        "(filesize + 1) * (uint16(0) + 1)",
-        "((filesize >> 1) + 1) * (uint16(0) + 1)",
+        "(uint32(0) + 1) * (uint16(4) + 1)",
         "(filesize + 8) >> (uint8(0) & 3)",
         "(uint8(0) + 1) << (uint8(1) & 3)",
         "(filesize + 256) \\ (uint8(0) + 1)",
@@ -1180,8 +1198,7 @@ fn test_spaces_do_not_hide_checks() {
         "-1 + (filesize \\ -2)",
         "-1 - (filesize \\ (uint8(0) + 1))",
         "(uint8(0) + 2) \\ (-1 - (uint8(1) & 1))",
-        "(filesize + 1) * (-1 - uint8(0))",
-        "(filesize + 1) * (-1 - #a) * 0 - 1",
+        "(uint32(0) + 1) * (-1 - uint8(4))",
         "-2 >> (uint8(0) & 3)",
         "-1 + (-5 >> 64)",
         "-1 + (-5 >> (64 + uint8(0)))",
@@ -1207,7 +1224,8 @@ fn test_spaces_do_not_hide_checks() {
         "filesize * (-1 - uint8(0))",
         // These can have more than 64 bits, which changes their sign
         "(filesize + 1) * (filesize + 1)",
-        "(filesize + 1) * (uint32(0) + 1)",
+        "(filesize + 1) * (uint8(0) + 1)",
+        "math.max(uint32(0) << 32, 1) * (uint8(4) + 1) >> 62",
         "(filesize + 1) * (filesize + (1 << 62)) >> 62",
         "(filesize + (1 << 62)) * (uint8(0) + 1)",
         "(filesize * 1073741824 + 1) * (uint16(0) + 1)",

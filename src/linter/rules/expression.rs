@@ -84,23 +84,6 @@ impl Value {
         self.terms.values().any(|term| term.uses_filesize)
     }
 
-    /// The largest number without its sign that it can have in a file of up to 4 TB
-    fn largest_size(&self) -> Option<i64> {
-        const FILE_SIZE: i64 = 1 << 42;
-        let size = |limit: Option<i64>| limit.map_or(Some(FILE_SIZE), i64::checked_abs);
-        let number = self.number.checked_abs()?;
-        self.terms.values().try_fold(number, |sum, term| {
-            let (low, high) = (size(term.low)?, size(term.high)?);
-            let largest = if term.uses_filesize {
-                // The limit that is farther from 0 can be that of all numbers
-                low.min(high).max(low.max(high).min(FILE_SIZE))
-            } else {
-                low.max(high)
-            };
-            sum.checked_add(largest.checked_mul(term.factor.checked_abs()?)?)
-        })
-    }
-
     fn times(mut self, factor: i64) -> Option<Self> {
         if factor == 0 {
             return Some(Self::number(0));
@@ -191,24 +174,11 @@ fn with_sign((low, high): Limits, negative: bool) -> Limits {
     }
 }
 
-/// The lowest and the highest result of `*`, if one of the sides has no limit
-fn product_limits(left: &Value, right: &Value) -> Limits {
-    let Some(((a, _, minus_a), (b, _, minus_b))) = size_limits(left).zip(size_limits(right)) else {
-        return (None, None);
-    };
-    // A product of more than 64 bits can have any sign
-    let largest = left.largest_size().zip(right.largest_size());
-    if largest.and_then(|(a, b)| a.checked_mul(b)).is_none() {
-        return (None, None);
-    }
-    with_sign((a.checked_mul(b).or(Some(0)), None), minus_a != minus_b)
-}
-
-/// The limits of a value that gets smaller, where that of all numbers is a useful one. If
-/// neither limit is known, then neither is returned.
+/// The limits of a value that gets smaller, where those of all numbers are useful ones. A
+/// value that is not known at all can stay so, if the size of the file is not part of it.
 fn limits_to_reduce(value: &Value) -> Limits {
     match (value.lowest(), value.highest()) {
-        (None, None) => (None, None),
+        (None, None) if !value.uses_filesize() => (None, None),
         (low, high) => (low.or(Some(i64::MIN)), high.or(Some(i64::MAX))),
     }
 }
@@ -379,7 +349,8 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
                     products.iter().max().copied(),
                 ))
             })
-            .unwrap_or_else(|| product_limits(left, right)),
+            // A product of more than 64 bits can have any sign
+            .unwrap_or_default(),
         (">>", ..) => right_shift_limits(left, right),
         ("<<", ..) if positive(left) => {
             let factor = right.highest().filter(|bits| (0..62).contains(bits));
@@ -719,7 +690,7 @@ mod tests {
             ("uint8(filesize - 4)", Some(0), Some(255), false),
             ("uint16be(0) * 2", Some(0), Some(131070), false),
             ("i", None, None, false),
-            ("#a * uint16(0)", Some(0), None, false),
+            ("#a * uint16(0)", None, None, false),
             ("#a * #a", None, None, false),
             ("10 % #a", Some(0), Some(10), false),
             ("(filesize % 16) % 65536", Some(0), Some(15), true),
