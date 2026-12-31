@@ -412,6 +412,11 @@ fn test_parse_rejects_unfinished_literals_and_comments() {
         }
     }
 
+    // The comment has no end, not the hex string that it is in
+    let nested = format!("{start}strings: $a = {{ 90\n91 /* }} condition: $a }}");
+    let error = parse_content(&nested, "test.yar").unwrap_err().to_string();
+    assert!(error.contains("line 2"), "{error}");
+
     // Literals and comments that end with the file are complete
     for complete in [
         r#"condition: true } import "pe""#,

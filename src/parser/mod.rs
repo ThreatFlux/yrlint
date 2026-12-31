@@ -130,7 +130,7 @@ fn mask_source(source: &str) -> (String, Option<usize>) {
         let end = match bytes[start] {
             b'/' if next == Some(&b'/') => {
                 is_literal = false;
-                Some(skip_line_comment(bytes, start))
+                Ok(skip_line_comment(bytes, start))
             }
             b'/' if next == Some(&b'*') => {
                 is_literal = false;
@@ -147,13 +147,13 @@ fn mask_source(source: &str) -> (String, Option<usize>) {
         };
 
         let blank = match end {
-            Some(end) if is_literal => {
+            Ok(end) if is_literal => {
                 previous = bytes[end - 1];
                 start + 1..end - 1
             }
-            Some(end) => start..end,
-            None => {
-                unfinished = Some(start);
+            Ok(end) => start..end,
+            Err(offset) => {
+                unfinished = Some(offset);
                 start..bytes.len()
             }
         };
@@ -169,22 +169,24 @@ fn mask_source(source: &str) -> (String, Option<usize>) {
     (masked, unfinished)
 }
 
-/// Return the index after the string or regex at `start`, which has to end on its line
-fn skip_literal(bytes: &[u8], start: usize) -> Option<usize> {
-    let line_end = skip_line_comment(bytes, start);
-
-    (start + 1..line_end)
+/// Return the index after the string or regex at `start`, which has to end on
+/// its line, or the offset of what has no end
+fn skip_literal(bytes: &[u8], start: usize) -> std::result::Result<usize, usize> {
+    (start + 1..bytes.len())
+        .take_while(|&index| bytes[index] != b'\n')
         .find(|&index| bytes[index] == bytes[start] && !is_escaped(bytes, index))
         .map(|end| end + 1)
+        .ok_or(start)
 }
 
-/// Return the index after the hex string at `start`, which can contain comments
-fn skip_hex_string(bytes: &[u8], start: usize) -> Option<usize> {
+/// Return the index after the hex string at `start`, which can contain
+/// comments, or the offset of what has no end
+fn skip_hex_string(bytes: &[u8], start: usize) -> std::result::Result<usize, usize> {
     let mut index = start + 1;
 
     loop {
-        index = match (bytes.get(index)?, bytes.get(index + 1)) {
-            (b'}', _) => return Some(index + 1),
+        index = match (bytes.get(index).ok_or(start)?, bytes.get(index + 1)) {
+            (b'}', _) => return Ok(index + 1),
             (b'/', Some(b'/')) => skip_line_comment(bytes, index),
             (b'/', Some(b'*')) => skip_block_comment(bytes, index)?,
             _ => index + 1,
@@ -200,12 +202,13 @@ fn skip_line_comment(bytes: &[u8], start: usize) -> usize {
         .map_or(bytes.len(), |length| start + length)
 }
 
-/// Return the index after the block comment at `start`
-fn skip_block_comment(bytes: &[u8], start: usize) -> Option<usize> {
+/// Return the index after the block comment at `start`, or `start` if it has no end
+fn skip_block_comment(bytes: &[u8], start: usize) -> std::result::Result<usize, usize> {
     bytes[start + 2..]
         .windows(2)
         .position(|pair| pair == b"*/")
         .map(|length| start + length + 4)
+        .ok_or(start)
 }
 
 /// Find the contents of a rule section (`meta`, `strings` or `condition`),

@@ -543,6 +543,7 @@ fn test_unused_import_is_not_reported_with_includes() {
         ("include \"./other.yar\"\nimport \"pe\"\n", 0),
         ("import \"pe\"\n// include \"other.yar\"\n", 1),
         ("import \"pe\"\n", 1),
+        ("import \"pe\"\nimport \"math\"\nimport \"pe\"\n", 2),
     ] {
         let (results, _) = lint_content(&format!("{prefix}{rule}"), false);
         assert_eq!(messages(&results, "UNUSED_IMPORT").len(), count, "{prefix}");

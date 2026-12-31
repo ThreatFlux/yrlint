@@ -2,6 +2,7 @@ use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{find_imports, has_includes, mask_literals, Rule};
 use regex::Regex;
+use std::collections::HashSet;
 use std::path::Path;
 
 /// Check rule condition for performance and correctness
@@ -236,9 +237,15 @@ pub fn check_unused_imports(file_path: &Path, content: &str, rules: &[Rule]) -> 
         .map(|rule| mask_literals(&rule.condition))
         .collect();
 
+    let mut seen = HashSet::new();
+
     find_imports(content, &masked)
         .into_iter()
         .filter(|(module, _)| {
+            // YARA allows a repeated import, and one report is enough
+            if !seen.insert(module.clone()) {
+                return false;
+            }
             let usage = Regex::new(&format!(r"\b{}\s*\.", regex::escape(module))).unwrap();
             !conditions.iter().any(|condition| usage.is_match(condition))
         })
