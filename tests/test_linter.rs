@@ -1028,6 +1028,39 @@ fn test_spaces_do_not_hide_checks() {
     assert!(negative_index("$a and @a[-(uint8(0) | 1)] > 0"));
     assert!(!negative_index("$a and @a[-uint8(0)] > 0"));
     assert!(!negative_index("$a and @a[-1 - (uint8(0) << 63)] > 0"));
+    // The lowest value counts, also if the highest one depends on the size of the file
+    for at_least_one in [
+        "filesize | 1",
+        "1 | filesize",
+        "(filesize + 1) * (filesize + 1)",
+        "(filesize + 8) >> (uint8(0) & 3)",
+        "(uint8(0) + 1) << (uint8(1) & 3)",
+        "(filesize + 256) \\ (uint8(0) + 1)",
+    ] {
+        assert!(
+            negative_index(&format!("$a and @a[-({at_least_one})] > 0")),
+            "{at_least_one}"
+        );
+    }
+    for negative in ["filesize | -1", "filesize ^ -1", "(-filesize - 1) & -2"] {
+        assert!(
+            negative_index(&format!("$a and @a[{negative}] > 0")),
+            "{negative}"
+        );
+    }
+    for can_be_zero in [
+        "filesize",
+        "filesize | uint8(0)",
+        "filesize ^ 1",
+        "filesize & 1",
+        "(filesize + 7) >> (uint8(0) & 3)",
+        "(filesize + 255) \\ (uint8(0) + 1)",
+    ] {
+        assert!(
+            !negative_index(&format!("$a and @a[-({can_be_zero})] > 0")),
+            "{can_be_zero}"
+        );
+    }
     // Many nested or unfinished indexes take no longer than the same text without them
     let nested = |inside| {
         format!(

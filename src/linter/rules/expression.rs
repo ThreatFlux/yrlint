@@ -149,6 +149,35 @@ fn key_of_text(text: &str) -> u64 {
     key_of((tokens, place))
 }
 
+/// The lowest and the highest result of `&`, `|` or `^`
+fn bitwise_limits(operator: &str, left: &Value, right: &Value) -> (Option<i64>, Option<i64>) {
+    let sides = [left, right];
+    let [lowest, highest] = [sides.map(Value::lowest), sides.map(Value::highest)];
+    let positive = lowest.map(|low| low.is_some_and(|low| low >= 0));
+    let negative = highest.map(|high| high.is_some_and(|high| high < 0));
+    // `&` clears bits, so it only lowers a value, unless it clears the sign. `|` sets bits,
+    // so it only raises a value, unless it sets the sign.
+    let of_those = |limits: [Option<i64>; 2], signs: [bool; 2]| {
+        let of_side = |side: usize| limits[side].filter(|_| signs[side]);
+        [of_side(0), of_side(1)].into_iter().flatten()
+    };
+    // No bit above the highest one of both
+    let all_bits = || {
+        let bits = i64::BITS - (highest[0]? | highest[1]?).leading_zeros();
+        Some(((1i128 << bits) - 1) as i64)
+    };
+    match (operator, positive, negative) {
+        ("&", [true, _] | [_, true], _) => (Some(0), of_those(highest, positive).min()),
+        ("&", _, [true, true]) => (None, of_those(highest, negative).min()),
+        ("|", [true, true], _) => (of_those(lowest, positive).max(), all_bits()),
+        ("|", _, [true, _] | [_, true]) => (of_those(lowest, negative).max(), Some(-1)),
+        ("^", [true, true], _) => (Some(0), all_bits()),
+        ("^", _, [true, true]) => (Some(0), None),
+        ("^", [true, _], [_, true]) | ("^", [_, true], [true, _]) => (None, Some(-1)),
+        _ => (None, None),
+    }
+}
+
 /// The value of an operation. `None` means that it has none, as after a division by 0.
 fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
     if let (Some(a), Some(b)) = (left.constant(), right.constant()) {
@@ -183,7 +212,7 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
 
     let (left, right) = (&left, &right);
     let positive = |value: &Value| value.lowest().is_some_and(|low| low >= 0);
-    let zero_if_positive = (positive(left) && positive(right)).then_some(0);
+    let both_positive = positive(left) && positive(right);
     let limits = |value: &Value| value.lowest().zip(value.highest());
     let largest_size =
         |value| limits(value).map(|(low, high)| low.saturating_abs().max(high.saturating_abs()));
@@ -200,7 +229,13 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         ("\\", ..) => {
             // The size of the result is at most that of the dividend
             let size = largest_size(left);
-            (zero_if_positive.or(size.map(|size| -size)), size)
+            let low = if both_positive {
+                let lowest = left.lowest().zip(right.highest());
+                Some(lowest.and_then(|(a, b)| a.checked_div(b)).unwrap_or(0))
+            } else {
+                size.map(|size| -size)
+            };
+            (low, size)
         }
         ("%", ..) => {
             // The size of the result is less than that of the divisor and at most that of
@@ -224,35 +259,26 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
                     products.iter().max().copied(),
                 )
             }
-            _ => (zero_if_positive, None),
+            _ if both_positive => {
+                let lowest = left.lowest().zip(right.lowest());
+                let product = lowest.and_then(|(a, b)| a.checked_mul(b));
+                (product.or(Some(0)), None)
+            }
+            _ => (None, None),
         },
-        (">>", ..) if positive(left) => (Some(0), left.highest()),
+        (">>", ..) if positive(left) => {
+            let bits = right.highest().filter(|bits| (0..64).contains(bits));
+            let low = left.lowest().zip(bits).map(|(low, bits)| low >> bits);
+            (low.or(Some(0)), left.highest())
+        }
         ("<<", ..) if positive(left) => {
             let factor = right.highest().filter(|bits| (0..62).contains(bits));
             let high = factor.and_then(|bits| left.highest()?.checked_mul(1 << bits));
             // Without a limit, it can shift a bit into the sign
-            (high.map(|_| 0), high)
+            let bits = right.lowest().unwrap_or(0).max(0);
+            (high.and_then(|_| Some(left.lowest()? << bits)), high)
         }
-        ("&" | "|" | "^", ..) => {
-            let lowest = [left, right].map(|value| value.lowest().unwrap_or(0));
-            let highest = [left, right].map(|value| value.highest().filter(|_| positive(value)));
-            match (operator, highest) {
-                ("&", [Some(a), Some(b)]) => (Some(0), Some(a.min(b))),
-                ("&", [Some(mask), None] | [None, Some(mask)]) => (Some(0), Some(mask)),
-                // No bit above the highest one of both
-                ("|" | "^", [Some(a), Some(b)]) => {
-                    let bits = i64::BITS - (a | b).leading_zeros();
-                    // `|` keeps all bits of both
-                    let low = if operator == "|" {
-                        lowest[0].max(lowest[1])
-                    } else {
-                        0
-                    };
-                    (Some(low), Some(((1i128 << bits) - 1) as i64))
-                }
-                _ => (None, None),
-            }
-        }
+        ("&" | "|" | "^", ..) => bitwise_limits(operator, left, right),
         _ => (None, None),
     };
     let mut sides = [key_of(left), key_of(right)];
@@ -552,7 +578,7 @@ mod tests {
             ("-1 - filesize % 10", Some(-10), Some(-1), true),
             ("filesize & 0xF0", Some(0), Some(0xF0), true),
             ("filesize & 5 | 8", Some(8), Some(15), true),
-            ("filesize | 1", None, None, true),
+            ("filesize | 1", Some(1), None, true),
             ("~filesize", None, Some(-1), true),
             ("math.min(filesize, 100)", Some(0), Some(100), true),
             ("math.max(filesize, 100)", Some(100), None, true),
