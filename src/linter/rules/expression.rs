@@ -6,6 +6,9 @@ use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
 
+/// How many terms the value of a variable may have, because each use of it copies them
+const MAX_VARIABLE_TERMS: usize = 16;
+
 /// How deep brackets and signs may be nested, so that no input uses up the stack
 const MAX_DEPTH: usize = 50;
 
@@ -43,7 +46,7 @@ impl Value {
     }
 
     /// A value from `low` to `high`
-    fn unknown(key: u64, low: Option<i64>, high: Option<i64>, uses_filesize: bool) -> Self {
+    pub fn unknown(key: u64, low: Option<i64>, high: Option<i64>, uses_filesize: bool) -> Self {
         if let Some(number) = low.filter(|_| low == high) {
             return Self::number(number);
         }
@@ -129,6 +132,61 @@ impl Value {
         Some(self)
     }
 
+    /// The terms that both values have
+    fn shared_with(&self, other: &Self) -> Self {
+        let mut terms = BTreeMap::new();
+        for (key, term) in &self.terms {
+            let Some(other) = other.terms.get(key) else {
+                continue;
+            };
+            if term.factor.signum() == other.factor.signum() {
+                let fewer = term.factor.unsigned_abs() < other.factor.unsigned_abs();
+                terms.insert(*key, if fewer { term } else { other }.clone());
+            }
+        }
+        Value { terms, number: 0 }
+    }
+
+    /// One value for some values, such as the smallest or any of them. `limits_of` gives
+    /// its limits, given those of the values. What the values share stays apart, so that
+    /// it still cancels out in a difference.
+    pub fn one_of(
+        values: &[Self],
+        key: u64,
+        limits_of: impl FnOnce(&[Limits]) -> Limits,
+    ) -> Option<Self> {
+        let uses_filesize = values.iter().any(Self::uses_filesize);
+        if values.iter().any(Self::can_overflow) {
+            return Some(Self::unknown(key, None, None, uses_filesize));
+        }
+        let (first, others) = values.split_first()?;
+        let shared = others
+            .iter()
+            .fold(first.clone(), |shared, value| shared.shared_with(value));
+        let shared = Value {
+            number: 0,
+            ..shared
+        };
+        let without_shared = shared.clone().times(-1)?;
+        let rest: Option<Vec<_>> = values
+            .iter()
+            .map(|value| value.clone().plus(without_shared.clone()))
+            .collect();
+        let rest = rest?;
+        let (low, high) = limits_of(&rest.iter().map(Self::limits).collect::<Vec<_>>());
+        let uses_filesize = rest.iter().any(Self::uses_filesize);
+        shared.plus(Self::unknown(key, low, high, uses_filesize))
+    }
+
+    /// The value of a variable. If it has too many terms, only its limits are left.
+    pub fn for_variable(self, key: u64) -> Self {
+        if self.terms.len() <= MAX_VARIABLE_TERMS {
+            return self;
+        }
+        let (low, high) = self.limits();
+        Self::unknown(key, low, high, self.uses_filesize())
+    }
+
     /// The number of steps from the value `lower` to this one
     pub fn steps_from(&self, lower: &Self) -> Steps {
         let mut terms: BTreeMap<u64, (i128, &Term)> = BTreeMap::new();
@@ -182,25 +240,33 @@ fn wide_limits<'a>(
     sum
 }
 
-fn key_of(part: impl Hash) -> u64 {
+pub fn key_of(part: impl Hash) -> u64 {
     let mut hasher = DefaultHasher::new();
     part.hash(&mut hasher);
     hasher.finish()
 }
 
-/// The key of a name with its arguments and indexes
-fn key_of_text(text: &str) -> u64 {
+/// The key of a name with its arguments and indexes. The same text can have another value
+/// where a name in it has one.
+fn key_of_text(text: &str, names: &Names) -> u64 {
     static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+|[^\w\s]").unwrap());
     let tokens: Vec<_> = TOKEN.find_iter(text).map(|token| token.as_str()).collect();
+    let values: Vec<_> = tokens.iter().filter_map(|token| names.get(token)).collect();
     // The contents of literals are left out, so two that look the same can differ
     let place = text.contains(['"', '/']).then_some(text.as_ptr() as usize);
-    key_of((tokens, place))
+    key_of((&tokens, &values, place))
 }
 
 pub type Limits = (Option<i64>, Option<i64>);
 
-/// The same, and whether the value depends on `filesize`
-pub type Known = (Option<i64>, Option<i64>, bool);
+/// The limits of any of some values
+pub fn widest(limits: &[Limits]) -> Limits {
+    let lowest: Option<Vec<_>> = limits.iter().map(|(low, _)| *low).collect();
+    let highest: Option<Vec<_>> = limits.iter().map(|(_, high)| *high).collect();
+    let low = lowest.and_then(|lowest| lowest.into_iter().min());
+    let high = highest.and_then(|highest| highest.into_iter().max());
+    (low, high)
+}
 
 /// The limits of the number without its sign, and whether it is negative, if it has the
 /// same sign in every file
@@ -517,8 +583,8 @@ const OPERATORS: [&[&str]; 6] = [
     &["*", "\\", "%"],
 ];
 
-/// The lowest and highest values of names, as far as known
-pub type Names<'a> = HashMap<&'a str, Known>;
+/// The values of names, as far as known
+pub type Names<'a> = HashMap<&'a str, Value>;
 
 struct Parser<'a> {
     rest: &'a str,
@@ -617,17 +683,17 @@ impl<'a> Parser<'a> {
         // Counts, offsets and lengths are 0 or more. So is a name, as far as the text tells:
         // most are offsets and sizes that a module gives.
         let low = Some(0);
-        let mut limits = (low, None, false);
+        let mut limits = (low, None);
         let after_token = self.rest;
         // The arguments of a call, the index of an item and the members of the result
         loop {
             if token.starts_with('#') && self.take_in() {
                 let range = self.group()?;
-                limits = (low, self.most_matches(range), false);
+                limits = (low, self.most_matches(range));
             } else if self.take(&["("]).is_some() {
                 let name: String = token.split_whitespace().collect();
                 let arguments = self.group()?;
-                let key = key_of_text(&rest[..rest.len() - self.rest.len()]);
+                let key = key_of_text(&rest[..rest.len() - self.rest.len()], self.names);
                 if let Some(value) = self.call(&name, arguments, key) {
                     return Some(value);
                 }
@@ -640,12 +706,11 @@ impl<'a> Parser<'a> {
             } else {
                 if let Some(variable) = self.names.get(token) {
                     if self.rest.len() == after_token.len() {
-                        limits = *variable;
+                        return Some(variable.clone());
                     }
                 }
-                let key = key_of_text(&rest[..rest.len() - self.rest.len()]);
-                let (low, high, uses_filesize) = limits;
-                return Some(Value::unknown(key, low, high, uses_filesize));
+                let key = key_of_text(&rest[..rest.len() - self.rest.len()], self.names);
+                return Some(Value::unknown(key, limits.0, limits.1, false));
             }
         }
     }
@@ -664,8 +729,8 @@ impl<'a> Parser<'a> {
                 Some(Value::unknown(key, Some(0), size.highest(), uses_filesize))
             }
             ("math.abs", [value]) => absolute(evaluate(value)?, key),
-            ("math.min", [a, b]) => Some(smaller(evaluate(a)?, evaluate(b)?, key)),
-            ("math.max", [a, b]) => Some(larger(evaluate(a)?, evaluate(b)?, key)),
+            ("math.min", [a, b]) => smaller(evaluate(a)?, evaluate(b)?, key),
+            ("math.max", [a, b]) => larger(evaluate(a)?, evaluate(b)?, key),
             _ => None,
         }
     }
@@ -686,37 +751,39 @@ fn absolute(value: Value, key: u64) -> Option<Value> {
 }
 
 /// The smaller value: one of the two, if the text tells which
-fn smaller(a: Value, b: Value, key: u64) -> Value {
+fn smaller(a: Value, b: Value, key: u64) -> Option<Value> {
     if can_differ_in_sign(&a, &b) {
-        return either(&a, &b, key);
+        return Value::one_of(&[a, b], key, widest);
     }
     let steps = b.steps_from(&a);
     if steps.lowest.is_some_and(|steps| steps >= 0) {
-        return a;
+        return Some(a);
     }
     if steps.highest.is_some_and(|steps| steps <= 0) {
-        return b;
+        return Some(b);
     }
-    let low = a.lowest().zip(b.lowest()).map(|(a, b)| a.min(b));
-    let high = [a.highest(), b.highest()].into_iter().flatten().min();
-    Value::unknown(key, low, high, a.uses_filesize() || b.uses_filesize())
+    Value::one_of(&[a, b], key, |limits| {
+        let high = limits.iter().filter_map(|(_, high)| *high).min();
+        (widest(limits).0, high)
+    })
 }
 
 /// The larger value: one of the two, if the text tells which
-fn larger(a: Value, b: Value, key: u64) -> Value {
+fn larger(a: Value, b: Value, key: u64) -> Option<Value> {
     if can_differ_in_sign(&a, &b) {
-        return either(&a, &b, key);
+        return Value::one_of(&[a, b], key, widest);
     }
     let steps = b.steps_from(&a);
     if steps.lowest.is_some_and(|steps| steps >= 0) {
-        return b;
+        return Some(b);
     }
     if steps.highest.is_some_and(|steps| steps <= 0) {
-        return a;
+        return Some(a);
     }
-    let low = [a.lowest(), b.lowest()].into_iter().flatten().max();
-    let high = a.highest().zip(b.highest()).map(|(a, b)| a.max(b));
-    Value::unknown(key, low, high, a.uses_filesize() || b.uses_filesize())
+    Value::one_of(&[a, b], key, |limits| {
+        let low = limits.iter().filter_map(|(low, _)| *low).max();
+        (low, widest(limits).1)
+    })
 }
 
 /// Whether one value can be below 0 where the other is not. Then the engines do not agree
@@ -726,13 +793,6 @@ fn can_differ_in_sign(a: &Value, b: &Value) -> bool {
     let both = |test: fn(&Value) -> bool| test(a) && test(b);
     !both(|value| value.lowest().is_some_and(|low| low >= 0))
         && !both(|value| value.highest().is_some_and(|high| high < 0))
-}
-
-/// One of two values, where the text does not tell which
-fn either(a: &Value, b: &Value, key: u64) -> Value {
-    let low = a.lowest().zip(b.lowest()).map(|(a, b)| a.min(b));
-    let high = a.highest().zip(b.highest()).map(|(a, b)| a.max(b));
-    Value::unknown(key, low, high, a.uses_filesize() || b.uses_filesize())
 }
 
 /// The lowest and highest value of a function, whatever its arguments are

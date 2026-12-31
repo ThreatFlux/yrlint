@@ -425,6 +425,26 @@ fn test_large_loop_messages() {
 }
 
 #[test]
+fn test_loop_ranges_with_a_long_variable() {
+    let counts = |number: usize| {
+        let counts: Vec<_> = (1..=number).map(|index| format!("@a[{index}]")).collect();
+        counts.join(" + ")
+    };
+    // The start of the inner range is the start of the outer one, so it has one step
+    for (number, is_large) in [(9, false), (99, true)] {
+        let start = format!("filesize + {}", counts(number));
+        let condition = format!(
+            "for any i in ({start}..{start} + 1) : ( for any j in ({start}..i) : ( j > 0 ) )"
+        );
+        let content = rule_with("        $a = \"text\"", &condition);
+        let (results, _) = lint_content(&content, false);
+        // A long sum is not kept, so that a rule cannot take up much time
+        let found = !messages(&results, "LARGE_LOOP_RANGE").is_empty();
+        assert_eq!(found, is_large, "{number} terms");
+    }
+}
+
+#[test]
 fn test_loop_ranges() {
     for (condition, code) in [
         (
@@ -801,6 +821,49 @@ fn test_loop_ranges() {
         (
             "$a and for any i in (0..math.min(1, filesize)) : ( i > 0 )",
             None,
+        ),
+        // The distance is 0 or 4, whichever argument wins
+        (
+            "$a and for any i in (0..filesize - math.min(filesize - 4, filesize)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..filesize - math.min(2 * filesize - 4, filesize)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..math.max(filesize - 4, filesize) - filesize + 9) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..filesize - math.min(filesize - 4, filesize \\ 2)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        // A variable stays as close to the file size as the range that it comes from
+        (
+            "$a and for any i in (filesize..filesize + 1) : ( for any j in (filesize..i) : ( j > 0 ) )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize - 5, filesize) : ( for any j in (i..filesize) : ( j > 0 ) )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize - 9..filesize) : ( for any j in (i..i + uint8(i)) : ( for any k in (j..i) : ( k > 0 ) ) )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize..filesize + 1) : ( for any j in (0..i) : ( j > 0 ) )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize) : ( for any j in (i..filesize) : ( j > 0 ) )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        // In YARA-X an inner variable can have the name of an outer one, with another value
+        (
+            "$a and for any i in (0..1) : ( for any i in (0 - uint32(i)..1 - uint32(i)) : ( for any j in (i + uint32(i)..0) : ( j > 0 ) ) )",
+            Some("LARGE_LOOP_CONSTANT"),
         ),
         // The distance needs more than 64 bits
         (

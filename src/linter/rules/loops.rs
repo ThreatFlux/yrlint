@@ -1,7 +1,7 @@
 //! Finds the loops of a condition and works out how many steps their ranges have
 
 use super::expression::{
-    evaluate_with, groups, range_bounds, split_list, Known, Names, Steps, Value,
+    evaluate_with, groups, key_of, range_bounds, split_list, widest, Names, Steps, Value,
 };
 use regex::Regex;
 use std::ops::Range;
@@ -19,10 +19,10 @@ pub struct LoopRange {
     pub has_fixed_end: bool,
 }
 
-/// The variable of a loop and what is known about its values in the body
+/// The variable of a loop and its value in the body
 struct Variable<'a> {
     name: &'a str,
-    known: Known,
+    value: Value,
     body: Range<usize>,
 }
 
@@ -38,7 +38,7 @@ impl<'a> Loops<'a> {
     pub fn names_at(&self, index: usize) -> Names<'a> {
         let around = self.variables.iter();
         let around = around.filter(|variable| variable.body.contains(&index));
-        around.map(|item| (item.name, item.known)).collect()
+        around.map(|item| (item.name, item.value.clone())).collect()
     }
 }
 
@@ -56,7 +56,8 @@ pub fn find_loops(text: &str) -> Loops<'_> {
         };
         let names = loops.names_at(whole.start());
 
-        let known = if let Some((lower, upper)) = range_bounds(values) {
+        let key = key_of(("loop", whole.start()));
+        let value = if let Some((lower, upper)) = range_bounds(values) {
             let ends = evaluate_with(lower, &names).zip(evaluate_with(upper, &names));
             if let Some((lower, upper)) = &ends {
                 loops.ranges.push(LoopRange {
@@ -64,39 +65,29 @@ pub fn find_loops(text: &str) -> Loops<'_> {
                     has_fixed_end: upper.constant().is_some(),
                 });
             }
-            ends.map(|(lower, upper)| {
-                let uses_filesize = lower.uses_filesize() || upper.uses_filesize();
-                (lower.lowest(), upper.highest(), uses_filesize)
+            ends.and_then(|(lower, upper)| {
+                Value::one_of(&[lower, upper], key, |limits| (limits[0].0, limits[1].1))
             })
         } else {
-            known_of_list(values, &names)
+            let items = split_list(values).into_iter();
+            let values: Option<Vec<_>> = items.map(|item| evaluate_with(item, &names)).collect();
+            values.and_then(|values| Value::one_of(&values, key, widest))
         };
 
         let after_values = whole.end() + values.len() + 1;
         let colon = text[after_values..].trim_start().strip_prefix(':');
         let body = colon.and_then(|rest| rest.trim_start().strip_prefix('('));
-        if let (Some(name), Some(known), Some(body)) = (start.name("name"), known, body) {
+        if let (Some(name), Some(body)) = (start.name("name"), body) {
+            let value = value.unwrap_or_else(|| Value::unknown(key, Some(0), None, false));
             let body_start = text.len() - body.len();
             if let Some(body) = groups.get(&body_start) {
                 loops.variables.push(Variable {
                     name: name.as_str(),
-                    known,
+                    value: value.for_variable(key),
                     body: body_start..body_start + body.len(),
                 });
             }
         }
     }
     loops
-}
-
-/// What is known about the values in a list such as `1, #a, 5`
-fn known_of_list(list: &str, names: &Names) -> Option<Known> {
-    let items = split_list(list).into_iter();
-    let values: Option<Vec<_>> = items.map(|item| evaluate_with(item, names)).collect();
-    let values = values?;
-    let lowest: Option<Vec<_>> = values.iter().map(Value::lowest).collect();
-    let highest: Option<Vec<_>> = values.iter().map(Value::highest).collect();
-    let low = lowest.and_then(|limits| limits.into_iter().min());
-    let high = highest.and_then(|limits| limits.into_iter().max());
-    Some((low, high, values.iter().any(Value::uses_filesize)))
 }
