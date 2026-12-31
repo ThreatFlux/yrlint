@@ -1011,7 +1011,7 @@ fn test_parse_error_is_a_file_level_issue_without_a_line() {
 
 #[test]
 fn test_spaces_do_not_hide_checks() {
-    let negative_index = |condition| {
+    let negative_index = |condition: &str| {
         let (codes, _, _) = lint_yara_x(&rule_with("        $a = \"text\"", condition));
         codes.contains(&"YARA_X_NEGATIVE_INDEX".to_string())
     };
@@ -1024,6 +1024,24 @@ fn test_spaces_do_not_hide_checks() {
     assert!(negative_index("$a and !a[ -1 ] > 0"));
     assert!(negative_index("$a and @a[@a[-1]] > 0"));
     assert!(!negative_index("$a and @a[ -1 + 2] > 0"));
+    // Negative whatever the byte is, or only for some
+    assert!(negative_index("$a and @a[-(uint8(0) | 1)] > 0"));
+    assert!(!negative_index("$a and @a[-uint8(0)] > 0"));
+    assert!(!negative_index("$a and @a[-1 - (uint8(0) << 63)] > 0"));
+    // Many nested or unfinished indexes take no longer than the same text without them
+    let nested = |inside| {
+        format!(
+            "$a and {}{inside}{} > 0",
+            "@a[".repeat(50_000),
+            "]".repeat(50_000)
+        )
+    };
+    assert!(negative_index(&nested("-1")));
+    assert!(!negative_index(&nested("1")));
+    assert!(!negative_index(&format!(
+        "$a and {}-1 > 0",
+        "@a[".repeat(50_000)
+    )));
     // Depends on the file
     assert!(!negative_index("$a and @a[3 - filesize] > 0"));
     assert!(!negative_index("$a and @a[filesize - 3] > 0"));

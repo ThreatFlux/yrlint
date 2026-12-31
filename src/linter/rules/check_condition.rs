@@ -1,4 +1,4 @@
-use super::expression::{evaluate, range_bounds, until_closed};
+use super::expression::{evaluate, groups, range_bounds};
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{find_imports, has_includes, mask_literals, Rule};
@@ -46,9 +46,10 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
     let is_large = |steps| usize::try_from(steps).is_ok_and(|steps| steps > config.loop_max_size);
     let mut over_filesize = false;
     let mut largest_range = 0;
+    let groups = groups(condition);
     for start in loop_start.find_iter(condition) {
         // It can also be a list of values, which has no bounds
-        let bounds = until_closed(&condition[start.end()..]).and_then(range_bounds);
+        let bounds = groups.get(&start.end()).and_then(|text| range_bounds(text));
         let Some((lower, upper)) = bounds else {
             continue;
         };

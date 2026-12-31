@@ -61,8 +61,9 @@ pub struct Config {
     #[serde(default = "default_true", deserialize_with = "lenient::bool")]
     pub warn_large_loops: bool,
 
-    /// Most steps of a loop that are not flagged: `(5000..5010)` has 10. For a range that
-    /// depends on `filesize` but has a limit, the largest possible number of steps counts.
+    /// Largest distance between the ends of a loop's range that is not flagged. It is 10
+    /// for `(5000..5010)`, which is 11 iterations. For a range that depends on `filesize`
+    /// but has a limit, an estimate of the largest distance counts, which can be too high.
     /// A range that grows with the file, such as `(0..filesize)`, is always flagged.
     #[serde(default = "default_loop_max_size", deserialize_with = "lenient::usize")]
     pub loop_max_size: usize,

@@ -2,6 +2,7 @@
 
 use regex::Regex;
 use std::collections::btree_map::{BTreeMap, Entry};
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
 
@@ -229,9 +230,11 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         ("<<", ..) if positive(left) => {
             let factor = right.highest().filter(|bits| (0..62).contains(bits));
             let high = factor.and_then(|bits| left.highest()?.checked_mul(1 << bits));
-            (Some(0), high)
+            // Without a limit, it can shift a bit into the sign
+            (high.map(|_| 0), high)
         }
         ("&" | "|" | "^", ..) => {
+            let lowest = [left, right].map(|value| value.lowest().unwrap_or(0));
             let highest = [left, right].map(|value| value.highest().filter(|_| positive(value)));
             match (operator, highest) {
                 ("&", [Some(a), Some(b)]) => (Some(0), Some(a.min(b))),
@@ -239,7 +242,13 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
                 // No bit above the highest one of both
                 ("|" | "^", [Some(a), Some(b)]) => {
                     let bits = i64::BITS - (a | b).leading_zeros();
-                    (Some(0), Some(((1i128 << bits) - 1) as i64))
+                    // `|` keeps all bits of both
+                    let low = if operator == "|" {
+                        lowest[0].max(lowest[1])
+                    } else {
+                        0
+                    };
+                    (Some(low), Some(((1i128 << bits) - 1) as i64))
                 }
                 _ => (None, None),
             }
@@ -272,8 +281,35 @@ pub fn evaluate(text: &str) -> Option<Value> {
 
 /// The text before the bracket that closes the one before `text`, or `None` if it is
 /// not closed
-pub fn until_closed(text: &str) -> Option<&str> {
+fn until_closed(text: &str) -> Option<&str> {
     split_top_level(text, |rest| rest.starts_with([')', ']', '}'])).map(|(before, _)| before)
+}
+
+/// The text in each pair of brackets, by the offset where it starts. This leaves out text
+/// in which brackets are nested too deep to evaluate, so that no byte is in more than
+/// `MAX_DEPTH` of them.
+pub fn groups(text: &str) -> HashMap<usize, &str> {
+    let mut groups = HashMap::new();
+    // The start of each open pair, and how deep brackets are nested in it so far
+    let mut open: Vec<(usize, usize)> = Vec::new();
+    for (index, character) in text.char_indices() {
+        match character {
+            '(' | '[' | '{' => open.push((index + 1, 0)),
+            ')' | ']' | '}' => {
+                let Some((start, depth)) = open.pop() else {
+                    continue;
+                };
+                if depth < MAX_DEPTH {
+                    groups.insert(start, &text[start..index]);
+                }
+                if let Some((_, outer)) = open.last_mut() {
+                    *outer = (depth + 1).max(*outer);
+                }
+            }
+            _ => {}
+        }
+    }
+    groups
 }
 
 /// The bounds of a range such as `0..filesize`
@@ -515,7 +551,7 @@ mod tests {
             ("(filesize - 1) % 10", Some(-1), Some(9), true),
             ("-1 - filesize % 10", Some(-10), Some(-1), true),
             ("filesize & 0xF0", Some(0), Some(0xF0), true),
-            ("filesize & 5 | 8", Some(0), Some(15), true),
+            ("filesize & 5 | 8", Some(8), Some(15), true),
             ("filesize | 1", None, None, true),
             ("~filesize", None, Some(-1), true),
             ("math.min(filesize, 100)", Some(0), Some(100), true),
@@ -548,7 +584,11 @@ mod tests {
             ),
             ("(filesize % 4) << (filesize % 4)", Some(0), Some(24), true),
             ("(filesize % 16) >> #a", Some(0), Some(15), true),
-            ("1 << #a", Some(0), None, false),
+            ("1 << #a", None, None, false),
+            ("uint8(0) << 63", None, None, false),
+            ("uint8(0) << 40", Some(0), Some(0xFF << 40), false),
+            ("uint8(0) | 1", Some(1), Some(0xFF), false),
+            ("1 + uint8(0) | 2 + uint8(1)", Some(2), Some(0x1FF), false),
             ("filesize \\ 2 - filesize \\ 3", None, None, true),
             ("(filesize - 4) \\ 2 - filesize \\ 2", None, None, true),
             ("(i ^ 1) - (i ^ 2)", None, None, false),
