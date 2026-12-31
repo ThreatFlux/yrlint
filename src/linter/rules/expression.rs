@@ -470,6 +470,17 @@ pub fn range_bounds(text: &str) -> Option<(&str, &str)> {
     Some((lower, &rest[2..]))
 }
 
+/// The items of a list such as `1, #a, 5`
+pub fn split_list(mut list: &str) -> Vec<&str> {
+    let mut items = Vec::new();
+    while let Some((item, rest)) = split_top_level(list, |rest| rest.starts_with(',')) {
+        items.push(item);
+        list = &rest[1..];
+    }
+    items.push(list);
+    items
+}
+
 /// Split before the first place outside of nested brackets that `found` accepts
 pub fn split_top_level(text: &str, found: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
     let mut depth = 0;
@@ -641,21 +652,49 @@ impl<'a> Parser<'a> {
                 return Some((Some(i32::MIN.into()), Some(i32::MAX.into()), false));
             }
             "string.to_int" => return Some((None, None, false)),
+            "math.mode" => return Some((Some(0), Some(0xFF), false)),
+            "math.to_number" => return Some((Some(0), Some(1), false)),
             _ => {}
         }
-        let (first, second) = split_top_level(arguments, |rest| rest.starts_with(','))?;
-        let values = [self.nested(first)?, self.nested(&second[1..])?];
-        let lowest = values.each_ref().map(Value::lowest);
-        let highest = values.each_ref().map(Value::highest);
-        let both = |limits: [Option<i64>; 2]| Some((limits[0]?, limits[1]?));
-        let known = |limits: [Option<i64>; 2]| limits.into_iter().flatten();
-        let (low, high) = match name {
-            "math.min" => (both(lowest).map(|(a, b)| a.min(b)), known(highest).min()),
-            "math.max" => (known(lowest).max(), both(highest).map(|(a, b)| a.max(b))),
+        let arguments = split_list(arguments);
+        // The number of bytes from the first to the second argument
+        if name == "math.count" && arguments.len() == 3 {
+            let size = self.nested(arguments[2])?;
+            return Some((Some(0), size.highest(), size.uses_filesize()));
+        }
+        let values: Option<Vec<_>> = arguments.iter().map(|text| self.nested(text)).collect();
+        let values = values?;
+        let (low, high) = match (name, values.as_slice()) {
+            ("math.abs", [value]) => absolute_limits(value.limits()),
+            ("math.min", [first, second]) => {
+                let highest = [first.highest(), second.highest()];
+                let both = first.lowest().zip(second.lowest());
+                (
+                    both.map(|(a, b)| a.min(b)),
+                    highest.into_iter().flatten().min(),
+                )
+            }
+            ("math.max", [first, second]) => {
+                let lowest = [first.lowest(), second.lowest()];
+                let both = first.highest().zip(second.highest());
+                (
+                    lowest.into_iter().flatten().max(),
+                    both.map(|(a, b)| a.max(b)),
+                )
+            }
             _ => return None,
         };
         Some((low, high, values.iter().any(Value::uses_filesize)))
     }
+}
+
+/// The limits of a value without its sign
+fn absolute_limits((low, high): Limits) -> Limits {
+    let ends = [low, high].map(|end| end.and_then(i64::checked_abs));
+    let nearest = ends.into_iter().flatten().min();
+    let is_on_one_side = low.is_some_and(|low| low >= 0) || high.is_some_and(|high| high <= 0);
+    let farthest = ends[0].zip(ends[1]).map(|(low, high)| low.max(high));
+    (nearest.filter(|_| is_on_one_side).or(Some(0)), farthest)
 }
 
 /// The value of an integer literal, such as `10`, `0x1F`, `0o17` or `2MB`
@@ -699,6 +738,7 @@ mod tests {
             ("0o17", 15),
             ("2KB + 1MB", 2048 + 1048576),
             ("math . max(3, math.min(4, 5))", 4),
+            ("math.abs(-3) + math.abs(4)", 7),
             ("filesize - 4 - (filesize - 20)", 16),
             ("(filesize \\ 2) * 0", 0),
             ("0 * #a", 0),
@@ -819,7 +859,21 @@ mod tests {
             ),
             ("elf.filesize", Some(0), None, false),
             ("pe.sections[0].raw_data_size", Some(0), None, false),
-            ("math.abs(-1)", Some(0), None, false),
+            ("math.abs(filesize)", Some(0), None, true),
+            ("math.abs(3 - filesize)", Some(0), None, true),
+            ("math.abs(-3 - filesize)", Some(3), None, true),
+            ("math.abs(filesize % 10 + 2)", Some(2), Some(11), true),
+            ("math.abs(5 - filesize % 16)", Some(0), Some(10), true),
+            ("math.abs(int8(0))", Some(0), Some(128), false),
+            ("math.abs(-1 - uint8(0))", Some(1), Some(256), false),
+            ("math.abs((-1 << 63) + #a)", Some(0), None, false),
+            ("math.count(1, 0, filesize)", Some(0), None, true),
+            ("math.count(1, 0, filesize % 10)", Some(0), Some(9), true),
+            ("math.count(1, filesize - 9, 9)", Some(0), Some(9), false),
+            ("math.count(1)", Some(0), None, false),
+            ("math.mode(0, filesize)", Some(0), Some(255), false),
+            ("math.to_number(filesize > 5)", Some(0), Some(1), false),
+            ("math.entropy(0, filesize)", Some(0), None, false),
         ] {
             let value = evaluate(text).unwrap();
             assert_eq!(value.constant(), None, "{text}");

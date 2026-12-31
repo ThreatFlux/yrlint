@@ -1,7 +1,7 @@
 //! Finds the loops of a condition and works out how many steps their ranges have
 
 use super::expression::{
-    evaluate_with, groups, range_bounds, split_top_level, Known, Names, Steps,
+    evaluate_with, groups, range_bounds, split_list, Known, Names, Steps, Value,
 };
 use regex::Regex;
 use std::ops::Range;
@@ -90,23 +90,13 @@ pub fn find_loops(text: &str) -> Loops<'_> {
 }
 
 /// What is known about the values in a list such as `1, #a, 5`
-fn known_of_list(mut list: &str, names: &Names) -> Option<Known> {
-    let (mut lowest, mut highest) = (Vec::new(), Vec::new());
-    let mut uses_filesize = false;
-    loop {
-        let split = split_top_level(list, |rest| rest.starts_with(','));
-        let (item, rest) = split.unwrap_or((list, ""));
-        let value = evaluate_with(item, names)?;
-        lowest.push(value.lowest());
-        highest.push(value.highest());
-        uses_filesize |= value.uses_filesize();
-        if rest.is_empty() {
-            break;
-        }
-        list = &rest[1..];
-    }
-    let all = |limits: Vec<Option<i64>>| limits.into_iter().collect::<Option<Vec<_>>>();
-    let low = all(lowest).and_then(|limits| limits.into_iter().min());
-    let high = all(highest).and_then(|limits| limits.into_iter().max());
-    Some((low, high, uses_filesize))
+fn known_of_list(list: &str, names: &Names) -> Option<Known> {
+    let items = split_list(list).into_iter();
+    let values: Option<Vec<_>> = items.map(|item| evaluate_with(item, names)).collect();
+    let values = values?;
+    let lowest: Option<Vec<_>> = values.iter().map(Value::lowest).collect();
+    let highest: Option<Vec<_>> = values.iter().map(Value::highest).collect();
+    let low = lowest.and_then(|limits| limits.into_iter().min());
+    let high = highest.and_then(|limits| limits.into_iter().max());
+    Some((low, high, values.iter().any(Value::uses_filesize)))
 }

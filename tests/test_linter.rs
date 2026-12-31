@@ -744,6 +744,31 @@ fn test_loop_ranges() {
             None,
         ),
         ("$a and for any i in (#a..#a + 1) : ( for any j in (0..i) : ( j > 0 ) )", None),
+        // Calls that depend on the size of the file
+        (
+            "$a and for any i in (0..math.abs(filesize)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..math.abs(100 - filesize)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..math.abs(filesize % 1025)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..math.abs(filesize % 1026)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..math.count(0, 0, filesize)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..math.mode(0, filesize)) : ( i > 0 )",
+            None,
+        ),
         // The distance needs more than 64 bits
         (
             "$a and for any i in (-1..9223372036854775807) : ( i > 0 )",
