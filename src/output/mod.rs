@@ -178,6 +178,12 @@ fn print_github_format<W: Write>(results: &LintResults, out: &mut W) -> Result<(
             IssueSeverity::Info => "notice",
         };
 
+        // GitHub shows an annotation without a line at the top of the file
+        let line = if issue.line > 0 {
+            format!(",line={}", issue.line)
+        } else {
+            String::new()
+        };
         let rule = if issue.rule_name.is_empty() {
             String::new()
         } else {
@@ -186,8 +192,8 @@ fn print_github_format<W: Write>(results: &LintResults, out: &mut W) -> Result<(
 
         writeln!(
             out,
-            "::{} file={},line={},title={}::{}{}",
-            severity, issue.file_path, issue.line, issue.code, issue.message, rule
+            "::{} file={}{},title={}::{}{}",
+            severity, issue.file_path, line, issue.code, issue.message, rule
         )?;
     }
 

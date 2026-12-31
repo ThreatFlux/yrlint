@@ -571,10 +571,18 @@ fn test_text_string_checks_count_the_bytes_that_match() {
 #[test]
 fn test_parse_error_is_a_file_level_issue_without_a_line() {
     let (results, _) = lint_content("rule unfinished { condition: \"no end }", false);
-    let mut output = Vec::new();
-    yrlint::output::print_results_with_writer(&results, "text", &mut output).unwrap();
-    let text = String::from_utf8(output).unwrap();
+    let print = |format| {
+        let mut output = Vec::new();
+        yrlint::output::print_results_with_writer(&results, format, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+
+    let text = print("text");
     let expected = "  File-level issues\n    [ERROR] Failed to parse";
     assert!(text.contains(expected), "{text}");
-    assert!(text.contains("comment on line 1 (PARSE_ERROR)\n"), "{text}");
+    assert!(text.contains(" on line 1 (PARSE_ERROR)\n"), "{text}");
+
+    let github = print("github");
+    assert!(github.contains(".yar,title=PARSE_ERROR::"), "{github}");
+    assert!(github.contains(" on line 1\n"), "{github}");
 }
