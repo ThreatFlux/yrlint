@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependency with the maintained pure-Rust `serde-saphyr` YAML parser.
 
 ### Fixed
+- A path that does not exist is an error with exit code 1. YRLint used to report
+  "No issues found!".
 - `release.yml` ends the Windows archive's `.sha256` line with LF, like the
   Unix archives' files. The 0.1.4 and 0.1.5 `yrlint-windows-amd64.zip.sha256`
   assets have no line ending at all; `shasum -a 256 -c` and `sha256sum -c`

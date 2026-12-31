@@ -124,7 +124,8 @@ yrlint -r -f github rules/
 | `-V`, `--version` | | Print version |
 
 The include and exclude patterns match file names, not whole paths, and also
-apply to files named on the command line.
+apply to files named on the command line. A path that does not exist is an error:
+YRLint stops before it checks or fixes anything.
 
 ### Automatic fixes
 
@@ -226,7 +227,8 @@ YRLint checks for a wide range of issues, including:
 ## Exit Codes
 
 - `0`: No issues found, only info or warning issues found, or `--no-fail` was given
-- `1`: Error issues found or linter encountered a problem
+- `1`: Error issues found, or YRLint could not run, for example because a path does
+  not exist (also with `--no-fail`)
 - `2`: Invalid command-line arguments
 
 ## Contributing

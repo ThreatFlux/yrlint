@@ -60,6 +60,9 @@ impl Cli {
         let mut rule_files = Vec::new();
 
         for path in &self.paths {
+            path.metadata()
+                .with_context(|| format!("Cannot access path: {}", path.display()))?;
+
             if path.is_file() {
                 if self.is_yara_file(path, &include_patterns, &exclude_patterns) {
                     rule_files.push(path.clone());

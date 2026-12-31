@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 use tempfile::tempdir;
 use yrlint::cli::Cli;
 
@@ -86,4 +87,25 @@ fn test_cli_find_rule_files() {
 
     let files = cli.find_rule_files().unwrap();
     assert_eq!(files.len(), 2); // Should find test1.yar and subdir/test4.yar, but not test2.yara
+}
+
+#[test]
+fn test_missing_path_is_an_error() {
+    let temp_dir = tempdir().unwrap();
+    let rule_path = temp_dir.path().join("rule.yar");
+    let missing_path = temp_dir.path().join("missing.yar");
+    // `--fix` would rewrite this rule if the run went ahead.
+    let content = "rule test_rule { condition: true }";
+    fs::write(&rule_path, content).unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_yrlint"))
+        .args(["--no-fail", "--fix"])
+        .args([&rule_path, &missing_path])
+        .output()
+        .unwrap();
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing.yar"));
+    assert_eq!(fs::read_to_string(&rule_path).unwrap(), content);
 }
