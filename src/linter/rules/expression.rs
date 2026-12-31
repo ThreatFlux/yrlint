@@ -1,6 +1,8 @@
 //! Evaluates the integer expressions of a condition, as far as the text shows them
 
 use regex::Regex;
+use std::collections::btree_map::{BTreeMap, Entry};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::LazyLock;
 
 /// How deep brackets and signs may be nested, so that no input uses up the stack
@@ -11,89 +13,139 @@ static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:[0-9]\w*|[$#@!]\w*|[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)").unwrap()
 });
 
-/// What the text tells about the value of an integer expression: it is `size` times
-/// `filesize`, plus a number from `low` to `high`. A missing limit is not known.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Value {
-    size: i64,
+/// A part of a value that only a scan can tell
+#[derive(Clone, Debug, Hash, PartialEq)]
+struct Term {
+    /// How many times it counts
+    factor: i64,
+    /// The lowest and highest value that it can have, as far as known
     low: Option<i64>,
     high: Option<i64>,
-    /// The number from `low` to `high` depends on `filesize`, as in `filesize % 10`
-    depends_on_filesize: bool,
+    uses_filesize: bool,
+}
+
+/// What the text tells about the value of an integer expression: the sum of a number and
+/// of unknown terms. A term has the same key wherever it has the same value, so that it
+/// cancels out in a difference.
+#[derive(Clone, Debug, Hash, PartialEq)]
+pub struct Value {
+    terms: BTreeMap<u64, Term>,
+    number: i64,
 }
 
 impl Value {
-    fn between(low: Option<i64>, high: Option<i64>) -> Self {
+    fn number(number: i64) -> Self {
         Value {
-            size: 0,
-            low,
-            high,
-            depends_on_filesize: false,
+            terms: BTreeMap::new(),
+            number,
         }
     }
 
-    fn number(number: i64) -> Self {
-        Self::between(Some(number), Some(number))
-    }
-
-    /// A value that only a scan can tell
-    fn unknown() -> Self {
-        Self::between(None, None)
+    /// A value from `low` to `high`
+    fn unknown(key: u64, low: Option<i64>, high: Option<i64>, uses_filesize: bool) -> Self {
+        if let Some(number) = low.filter(|_| low == high) {
+            return Self::number(number);
+        }
+        let term = Term {
+            factor: 1,
+            low,
+            high,
+            uses_filesize,
+        };
+        Value {
+            terms: BTreeMap::from([(key, term)]),
+            number: 0,
+        }
     }
 
     /// The value, if it is the same for every file
-    pub fn constant(self) -> Option<i64> {
-        self.low.filter(|_| self.size == 0 && self.low == self.high)
+    pub fn constant(&self) -> Option<i64> {
+        self.terms.is_empty().then_some(self.number)
     }
 
     /// The lowest value that it can have in any file
-    pub fn lowest(self) -> Option<i64> {
-        self.low.filter(|_| self.size >= 0)
+    pub fn lowest(&self) -> Option<i64> {
+        self.limit(|term| if term.factor < 0 { term.high } else { term.low })
     }
 
     /// The highest value that it can have in any file
-    pub fn highest(self) -> Option<i64> {
-        self.high.filter(|_| self.size <= 0)
+    pub fn highest(&self) -> Option<i64> {
+        self.limit(|term| if term.factor < 0 { term.low } else { term.high })
     }
 
-    pub fn uses_filesize(self) -> bool {
-        self.size != 0 || self.depends_on_filesize
-    }
-
-    fn times(self, factor: i64) -> Option<Self> {
-        let [first, second] = [self.low, self.high].map(|limit| limit?.checked_mul(factor));
-        let (low, high) = if factor < 0 {
-            (second, first)
-        } else {
-            (first, second)
-        };
-        Some(Value {
-            size: self.size.checked_mul(factor)?,
-            low,
-            high,
-            ..self
+    fn limit(&self, of_term: impl Fn(&Term) -> Option<i64>) -> Option<i64> {
+        self.terms.values().try_fold(self.number, |sum, term| {
+            sum.checked_add(of_term(term)?.checked_mul(term.factor)?)
         })
     }
 
-    fn plus(self, other: Self) -> Option<Self> {
-        Some(Value {
-            size: self.size.checked_add(other.size)?,
-            low: add(self.low, other.low),
-            high: add(self.high, other.high),
-            depends_on_filesize: self.depends_on_filesize || other.depends_on_filesize,
-        })
+    pub fn uses_filesize(&self) -> bool {
+        self.terms.values().any(|term| term.uses_filesize)
+    }
+
+    fn times(mut self, factor: i64) -> Option<Self> {
+        if factor == 0 {
+            return Some(Self::number(0));
+        }
+        self.number = self.number.checked_mul(factor)?;
+        for term in self.terms.values_mut() {
+            term.factor = term.factor.checked_mul(factor)?;
+        }
+        Some(self)
+    }
+
+    fn plus(mut self, other: Self) -> Option<Self> {
+        self.number = self.number.checked_add(other.number)?;
+        for (key, term) in other.terms {
+            match self.terms.entry(key) {
+                Entry::Vacant(entry) => {
+                    entry.insert(term);
+                }
+                Entry::Occupied(mut entry) => {
+                    let factor = entry.get().factor.checked_add(term.factor)?;
+                    if factor == 0 {
+                        entry.remove();
+                    } else {
+                        entry.get_mut().factor = factor;
+                    }
+                }
+            }
+        }
+        Some(self)
     }
 
     /// The number of steps from the value `lower` to this one
-    pub fn steps_from(self, lower: Self) -> Option<Self> {
-        // Files have no negative offsets, so a start of which nothing is known is 0 or more
-        let low = lower.low.or((lower == Self::unknown()).then_some(0));
-        self.plus(Value { low, ..lower }.times(-1)?)
+    pub fn steps_from(&self, lower: Self) -> Option<Self> {
+        let nothing_known =
+            lower.lowest().is_none() && lower.highest().is_none() && !lower.uses_filesize();
+        let steps = self.clone().plus(lower.times(-1)?)?;
+        if nothing_known && steps.highest().is_none() {
+            // Files have no negative offsets, so such a start is 0 or more
+            let key = key_of(&steps);
+            return Some(Self::unknown(
+                key,
+                None,
+                self.highest(),
+                self.uses_filesize(),
+            ));
+        }
+        Some(steps)
     }
 }
 
-fn add(first: Option<i64>, second: Option<i64>) -> Option<i64> {
-    first?.checked_add(second?)
+fn key_of(part: impl Hash) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    part.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The key of a name with its arguments and indexes
+fn key_of_text(text: &str) -> u64 {
+    static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\w+|[^\w\s]").unwrap());
+    let tokens: Vec<_> = TOKEN.find_iter(text).map(|token| token.as_str()).collect();
+    // The contents of literals are left out, so two that look the same can differ
+    let place = text.contains(['"', '/']).then_some(text.as_ptr() as usize);
+    key_of((tokens, place))
 }
 
 /// The value of an operation. `None` means that it has none, as after a division by 0.
@@ -113,18 +165,22 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         };
         return Some(Value::number(number));
     }
-
-    let positive = |value: Value| value.lowest().is_some_and(|low| low >= 0);
-    let zero_if_positive = (positive(left) && positive(right)).then_some(0);
-    let limits = |value: Value| value.lowest().zip(value.highest());
-    let largest_size =
-        |value| limits(value).map(|(low, high)| low.saturating_abs().max(high.saturating_abs()));
-    let (low, high) = match (operator, left.constant(), right.constant()) {
+    match (operator, left.constant(), right.constant()) {
         ("+", ..) => return left.plus(right),
         ("-", ..) => return left.plus(right.times(-1)?),
         ("*", Some(factor), _) => return right.times(factor),
         ("*", _, Some(factor)) => return left.times(factor),
         ("<<", _, Some(bits @ 0..62)) => return left.times(1 << bits),
+        _ => {}
+    }
+
+    let (left, right) = (&left, &right);
+    let positive = |value: &Value| value.lowest().is_some_and(|low| low >= 0);
+    let zero_if_positive = (positive(left) && positive(right)).then_some(0);
+    let limits = |value: &Value| value.lowest().zip(value.highest());
+    let largest_size =
+        |value| limits(value).map(|(low, high)| low.saturating_abs().max(high.saturating_abs()));
+    let (low, high) = match (operator, left.constant(), right.constant()) {
         (">>", _, Some(bits @ 0..64)) => {
             let shift = |limit: i64| limit >> bits;
             (left.lowest().map(shift), left.highest().map(shift))
@@ -184,10 +240,18 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         }
         _ => (None, None),
     };
-    Some(Value {
-        depends_on_filesize: left.uses_filesize() || right.uses_filesize(),
-        ..Value::between(low, high)
-    })
+    let mut sides = [key_of(left), key_of(right)];
+    if matches!(operator, "*" | "&" | "|" | "^") {
+        // The order makes no difference
+        sides.sort_unstable();
+    }
+    let uses_filesize = left.uses_filesize() || right.uses_filesize();
+    Some(Value::unknown(
+        key_of((operator, sides)),
+        low,
+        high,
+        uses_filesize,
+    ))
 }
 
 /// Evaluate an expression without comments and literals. `None` means that it is not a
@@ -284,18 +348,15 @@ impl<'a> Parser<'a> {
     }
 
     fn unary(&mut self) -> Option<Value> {
-        let mut signs = Vec::new();
+        // The signs give `factor` times the value, plus `number`. `~x` is `-x - 1`.
+        let (mut factor, mut number) = (1, 0);
         while let Some(sign) = self.take(&["-", "~"]) {
-            signs.push(sign);
-        }
-        let mut value = self.primary()?;
-        for sign in signs.iter().rev() {
-            value = value.times(-1)?;
-            if *sign == "~" {
-                value = value.plus(Value::number(-1))?;
+            if sign == "~" {
+                number -= factor;
             }
+            factor = -factor;
         }
-        Some(value)
+        self.primary()?.times(factor)?.plus(Value::number(number))
     }
 
     fn primary(&mut self) -> Option<Value> {
@@ -310,23 +371,17 @@ impl<'a> Parser<'a> {
             return Some(Value::number(number(token)?));
         }
         if token == "filesize" {
-            return Some(Value {
-                size: 1,
-                ..Value::number(0)
-            });
+            return Some(Value::unknown(key_of(token), Some(0), None, true));
         }
 
-        let mut value = if token.starts_with(['#', '@', '!']) {
-            Value::between(Some(0), None)
-        } else {
-            Value::unknown()
-        };
+        let low = token.starts_with(['#', '@', '!']).then_some(0);
+        let mut limits = (low, None, false);
         // The arguments of a call, the index of an item and the members of the result
         loop {
             if self.take(&["("]).is_some() {
                 let name: String = token.split_whitespace().collect();
                 let arguments = self.group()?;
-                value = self.call(&name, arguments).unwrap_or(value);
+                limits = self.call(&name, arguments).unwrap_or(limits);
             } else if self.take(&["["]).is_some() {
                 self.group()?;
             } else if !self.rest.trim_start().starts_with("..") && self.take(&["."]).is_some() {
@@ -334,23 +389,26 @@ impl<'a> Parser<'a> {
                 let member = OPERAND.find(rest)?;
                 self.rest = &rest[member.end()..];
             } else {
-                return Some(value);
+                let key = key_of_text(&rest[..rest.len() - self.rest.len()]);
+                let (low, high, uses_filesize) = limits;
+                return Some(Value::unknown(key, low, high, uses_filesize));
             }
         }
     }
 
-    /// The value of a call, as far as its name and arguments tell
-    fn call(&self, name: &str, arguments: &str) -> Option<Value> {
+    /// The lowest and highest value of a call, as far as its name and arguments tell, and
+    /// whether they depend on `filesize`
+    fn call(&self, name: &str, arguments: &str) -> Option<(Option<i64>, Option<i64>, bool)> {
         match name {
-            "uint8" => return Some(Value::between(Some(0), Some(0xFF))),
-            "uint16" | "uint16be" => return Some(Value::between(Some(0), Some(0xFFFF))),
-            "uint32" | "uint32be" => return Some(Value::between(Some(0), Some(0xFFFF_FFFF))),
+            "uint8" => return Some((Some(0), Some(0xFF), false)),
+            "uint16" | "uint16be" => return Some((Some(0), Some(0xFFFF), false)),
+            "uint32" | "uint32be" => return Some((Some(0), Some(0xFFFF_FFFF), false)),
             _ => {}
         }
         let (first, second) = split_top_level(arguments, |rest| rest.starts_with(','))?;
         let values = [self.nested(first)?, self.nested(&second[1..])?];
-        let lowest = values.map(Value::lowest);
-        let highest = values.map(Value::highest);
+        let lowest = values.each_ref().map(Value::lowest);
+        let highest = values.each_ref().map(Value::highest);
         let both = |limits: [Option<i64>; 2]| Some((limits[0]?, limits[1]?));
         let known = |limits: [Option<i64>; 2]| limits.into_iter().flatten();
         let (low, high) = match name {
@@ -358,10 +416,7 @@ impl<'a> Parser<'a> {
             "math.max" => (known(lowest).max(), both(highest).map(|(a, b)| a.max(b))),
             _ => return None,
         };
-        Some(Value {
-            depends_on_filesize: values.iter().any(|value| value.uses_filesize()),
-            ..Value::between(low, high)
-        })
+        Some((low, high, values.iter().any(Value::uses_filesize)))
     }
 }
 
@@ -402,6 +457,16 @@ mod tests {
             ("2KB + 1MB", 2048 + 1048576),
             ("math . max(3, math.min(4, 5))", 4),
             ("filesize - 4 - (filesize - 20)", 16),
+            ("(filesize \\ 2) * 0", 0),
+            ("0 * #a", 0),
+            ("filesize & 0", 0),
+            ("filesize % 1", 0),
+            ("(filesize \\ 2) + 16 - filesize \\ 2", 16),
+            ("#a * 3 - #a - 2 * #a", 0),
+            ("@a[ i+1 ] - @a[i + 1]", 0),
+            ("#a * filesize - filesize * #a", 0),
+            ("(1 + filesize) % #a - (filesize + 1) % #a", 0),
+            ("math.min(i, 5) - math . min( i,5 ) + 1", 1),
         ] {
             assert_eq!(evaluate(text).unwrap().constant(), Some(expected), "{text}");
         }
@@ -471,6 +536,17 @@ mod tests {
             ("(filesize % 4) << (filesize % 4)", Some(0), Some(24), true),
             ("(filesize % 16) >> #a", Some(0), Some(15), true),
             ("1 << #a", Some(0), None, false),
+            ("filesize \\ 2 - filesize \\ 3", None, None, true),
+            ("(filesize - 4) \\ 2 - filesize \\ 2", None, None, true),
+            ("(i ^ 1) - (i ^ 2)", None, None, false),
+            ("#a - #b", None, None, false),
+            ("@a[1] - @a[11]", None, None, false),
+            (
+                "math.count(1, \"  \") - math.count(1, \"  \")",
+                None,
+                None,
+                false,
+            ),
             ("elf.filesize", None, None, false),
             ("pe.sections[0].raw_data_size", None, None, false),
             ("math.abs(-1)", None, None, false),

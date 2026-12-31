@@ -36,9 +36,9 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 
 /// Check for loops with large iteration ranges
 fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut Vec<LintIssue>) {
-    // Leave out the names of strings, which can be keywords such as `$for`
-    let string_name = Regex::new(r"([$#@!])[a-zA-Z0-9_]+").unwrap();
-    let condition = &string_name.replace_all(condition, "$1");
+    // Change the names of strings, which can be keywords such as `$for`
+    let string_name = Regex::new(r"([$#@!])([a-zA-Z0-9_]+)").unwrap();
+    let condition = &string_name.replace_all(condition, "${1}_$2");
 
     // What a loop goes over: `for any i in (`. No colon comes before it, so a range
     // after `in` in the body of a loop does not count.

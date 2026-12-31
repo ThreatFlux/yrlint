@@ -474,6 +474,35 @@ fn test_loop_ranges() {
             Some("LARGE_LOOP_RANGE"),
         ),
         ("$a and for any i in (filesize..100) : ( i > 0 )", None),
+        ("$a and for any i in (0..(filesize \\ 2) * 0) : ( i > 0 )", None),
+        // Both ends have the same unknown part
+        (
+            "$a and for any i in ((filesize \\ 2)..(filesize \\ 2) + 16) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (uint32( 4 ) + filesize \\ 2..16 + (filesize \\ 2) + uint32(4)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize \\ 2..filesize \\ 2 + 5000) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (@a[1]..@a[1] + 5000) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        // Parts that only look alike
+        (
+            "$a and for any i in (filesize \\ 3..filesize \\ 2 + 16) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        ("$a and for any i in (@a[1]..@a[2] + 5000) : ( i > 0 )", None),
+        ("$a and for any i in (#a..#for + 5000) : ( i > 0 )", None),
+        (
+            "$a and for any i in (math.count(1, \"a\")..math.count(1, \"b\") + 5000) : ( i > 0 )",
+            None,
+        ),
         // The end is constant, but the number of steps grows with the file
         (
             "$a and for any i in (-filesize..0) : ( i < 0 )",
