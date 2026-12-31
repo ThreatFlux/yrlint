@@ -170,7 +170,13 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         ("-", ..) => return left.plus(right.times(-1)?),
         ("*", Some(factor), _) => return right.times(factor),
         ("*", _, Some(factor)) => return left.times(factor),
-        ("<<", _, Some(bits @ 0..62)) => return left.times(1 << bits),
+        // A longer shift can drop bits of a file size
+        ("<<", _, Some(bits @ 0..32)) => return left.times(1 << bits),
+        ("|" | "^" | ">>", _, Some(0)) | ("\\", _, Some(1)) => return Some(left),
+        ("|" | "^", Some(0), _) => return Some(right),
+        ("|" | "&", ..) if left == right => return Some(left),
+        ("^" | "%", ..) if left == right => return Some(Value::number(0)),
+        ("\\", ..) if left == right => return Some(Value::number(1)),
         _ => {}
     }
 
@@ -463,6 +469,13 @@ mod tests {
             ("filesize % 1", 0),
             ("(filesize \\ 2) + 16 - filesize \\ 2", 16),
             ("#a * 3 - #a - 2 * #a", 0),
+            ("filesize ^ filesize", 0),
+            ("(filesize + #a) ^ (#a + filesize)", 0),
+            ("filesize % filesize", 0),
+            ("filesize \\ filesize", 1),
+            ("(#a & #a) - #a", 0),
+            ("(#a | #a) - #a", 0),
+            ("(#a ^ 0) + (0 | #a) + (#a >> 0) + #a \\ 1 - 4 * #a", 0),
             ("@a[ i+1 ] - @a[i + 1]", 0),
             ("#a * filesize - filesize * #a", 0),
             ("(1 + filesize) % #a - (filesize + 1) % #a", 0),

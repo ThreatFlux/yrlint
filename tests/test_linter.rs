@@ -475,6 +475,14 @@ fn test_loop_ranges() {
         ),
         ("$a and for any i in (filesize..100) : ( i > 0 )", None),
         ("$a and for any i in (0..(filesize \\ 2) * 0) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..(filesize ^ filesize)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize ^ (filesize - 1))) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
         // Both ends have the same unknown part
         (
             "$a and for any i in ((filesize \\ 2)..(filesize \\ 2) + 16) : ( i > 0 )",
@@ -602,6 +610,29 @@ fn test_loop_ranges() {
         let (results, _) = lint_content(&rule_with(strings, &condition), false);
         let codes: Vec<_> = results.issues.iter().map(|i| &*i.code).collect();
         assert_eq!(codes, Vec::from_iter(code), "{condition}");
+    }
+}
+
+#[test]
+fn test_condition_of_comments_is_missing() {
+    for (condition, missing) in [
+        ("", true),
+        ("/* to do */", true),
+        ("// to do", true),
+        ("/* one */ // two\n    /* three\n    */", true),
+        ("/* one */ true", false),
+        ("// one\n    any of them", false),
+        ("\"// text\" contains \"/*\"", false),
+    ] {
+        let rule = format!(
+            "rule Test {{\n  strings:\n    $a = \"text\"\n  condition:\n    {condition}\n}}\n"
+        );
+        let (results, _) = lint_content(&rule, false);
+        let found = results
+            .issues
+            .iter()
+            .any(|issue| issue.code == "MISSING_CONDITION");
+        assert_eq!(found, missing, "{condition}");
     }
 }
 

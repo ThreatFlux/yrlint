@@ -109,8 +109,8 @@ fn remove_duplicate_modifiers(source: &str, masked: &str, modifier: &str) -> Opt
 
 /// Check for missing required sections
 fn check_required_sections(rule: &Rule, issues: &mut Vec<LintIssue>) {
-    // Condition section is required
-    if rule.condition.is_empty() {
+    // Condition section is required, with more in it than comments
+    if mask_literals(&rule.condition).trim().is_empty() {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),

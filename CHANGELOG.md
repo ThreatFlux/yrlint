@@ -48,6 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   which it never was before. `LARGE_LOOP_RANGE` looks only at the range of a loop,
   so not at a list of values such as `(1, filesize)`. Both checks work out how far a
   range can go: `(filesize-16..filesize)` is short, `(0..filesize % 65536)` is not.
+- `MISSING_CONDITION` is also reported for a condition that has only comments.
 - `YARA_X_NEGATIVE_INDEX` works out the whole index: `@a[1 - 2]` is negative,
   `@a[-1 + 2]` is not, and `@a[3 - filesize]` depends on the file.
 - Anonymous strings (`$ = "text"`) get the same checks of their value and modifiers
