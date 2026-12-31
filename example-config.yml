@@ -17,7 +17,7 @@ max_strings_per_rule: 100
 # Minimum length for string atoms to be efficient
 min_atom_length: 4
 
-# List of regex patterns to forbid (for performance reasons)
+# Regex fragments to forbid for performance reasons (compared as literal text)
 forbid_patterns:
   - ".*"
   - ".+"
@@ -38,7 +38,7 @@ allowed_modules:
 # Maximum length of rule names
 max_rule_name_length: 128
 
-# Check for duplicate strings across different rules
+# Reserved for duplicate string checks across rules; not implemented yet
 check_cross_rule_duplicates: false
 
 # Warn about unused strings (not referenced in condition)
@@ -50,7 +50,7 @@ check_condition_order: true
 # Warn about loops with large iteration ranges
 warn_large_loops: true
 
-# Maximum recommended filesize value for loop bounds
+# Largest constant loop bound that is not flagged
 loop_max_size: 1024
 
 # Check for rule complexity (condition depth/size)

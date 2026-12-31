@@ -67,7 +67,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - Initial release of YRLint
-- YARA rule parsing using Boreal parser
+- YARA rule parsing with a regex-based parser
 - Configurable linting through YAML configuration files
 - Comprehensive lint rules:
   - Metadata requirements and consistency
