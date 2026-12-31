@@ -66,7 +66,13 @@ fn print_text_format<W: Write>(results: &LintResults, out: &mut W) -> Result<()>
         }
 
         for (rule_name, rule_issues) in &issues_by_rule {
-            writeln!(out, "  Rule: {}", rule_name)?;
+            // An issue of the whole file, such as an unused import, has no rule
+            let is_file_level = rule_name.is_empty();
+            if is_file_level {
+                writeln!(out, "  File-level issues")?;
+            } else {
+                writeln!(out, "  Rule: {}", rule_name)?;
+            }
 
             for issue in rule_issues {
                 let severity = match issue.severity {
@@ -75,7 +81,18 @@ fn print_text_format<W: Write>(results: &LintResults, out: &mut W) -> Result<()>
                     IssueSeverity::Info => "INFO",
                 };
 
-                writeln!(out, "    [{}] {} ({})", severity, issue.message, issue.code)?;
+                // A file that cannot be parsed has no line number here
+                let location = if is_file_level && issue.line > 0 {
+                    format!("Line {}: ", issue.line)
+                } else {
+                    String::new()
+                };
+
+                writeln!(
+                    out,
+                    "    [{}] {}{} ({})",
+                    severity, location, issue.message, issue.code
+                )?;
 
                 if issue.suggested_fix.is_some() {
                     writeln!(out, "      Suggested fix available")?;
@@ -161,10 +178,22 @@ fn print_github_format<W: Write>(results: &LintResults, out: &mut W) -> Result<(
             IssueSeverity::Info => "notice",
         };
 
+        // GitHub shows an annotation without a line at the top of the file
+        let line = if issue.line > 0 {
+            format!(",line={}", issue.line)
+        } else {
+            String::new()
+        };
+        let rule = if issue.rule_name.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", issue.rule_name)
+        };
+
         writeln!(
             out,
-            "::{} file={},line={},title={}::{} [{}]",
-            severity, issue.file_path, issue.line, issue.code, issue.message, issue.rule_name
+            "::{} file={}{},title={}::{}{}",
+            severity, issue.file_path, line, issue.code, issue.message, rule
         )?;
     }
 

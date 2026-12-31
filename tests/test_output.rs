@@ -103,3 +103,32 @@ fn test_github_output_format() {
         output_str.contains("::notice::YARA Linter found 1 errors, 1 warnings, and 1 info issues")
     );
 }
+
+#[test]
+fn test_file_level_issue_has_a_label_and_its_line() {
+    let mut results = create_test_results();
+    results.add_issue(LintIssue {
+        rule_name: String::new(),
+        file_path: "test/file2.yar".to_string(),
+        line: 3,
+        severity: IssueSeverity::Warning,
+        code: "UNUSED_IMPORT".to_string(),
+        message: "File imports the 'pe' module but no rule uses it".to_string(),
+        suggested_fix: None,
+    });
+    let print = |format| {
+        let mut output = Vec::new();
+        output::print_results_with_writer(&results, format, &mut output).unwrap();
+        String::from_utf8(output).unwrap()
+    };
+
+    let text = print("text");
+    let expected = "  File-level issues\n    [WARNING] Line 3: File imports the 'pe' module but no rule uses it (UNUSED_IMPORT)\n";
+    assert!(text.contains(expected), "{text}");
+    assert!(!text.contains("Rule: \n"), "{text}");
+    assert!(text.contains("  Rule: test_rule2\n"), "{text}");
+
+    let github = print("github");
+    assert!(github.contains("no rule uses it\n"), "{github}");
+    assert!(github.contains(" [test_rule2]\n"), "{github}");
+}

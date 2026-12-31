@@ -22,14 +22,16 @@ compile them, so use it alongside the YARA or YARA-X compiler, not instead of it
 
 ## Features
 
-- Checks rule structure: missing conditions and unbalanced braces or parentheses
+- Checks rule structure: missing conditions, undefined strings and unbalanced braces or parentheses
 - Checks rule metadata for completeness
 - Enforces naming conventions and best practices
+- Finds unused strings and unused module imports
 - Identifies potential performance issues in strings and conditions
 - Flags some constructs that YARA-X rejects (optional)
 - Configurable via YAML
 - Multiple output formats (text, JSON, GitHub Actions)
-- Automatic fixing of missing metadata fields and duplicate rule modifiers
+- Automatic fixing of missing or misnamed metadata fields, unused strings and
+  duplicate rule modifiers
 
 ## Installation
 
@@ -124,15 +126,25 @@ yrlint -r -f github rules/
 | `-V`, `--version` | | Print version |
 
 The include and exclude patterns match file names, not whole paths, and also
-apply to files named on the command line.
+apply to files named on the command line. A path that does not exist is an error:
+YRLint stops before it checks or fixes anything.
 
 ### Automatic fixes
 
-`--fix` rewrites the rule files in place. It adds missing required metadata
-fields with an empty value for you to fill in and, when `enforce_yara_x` is on,
-removes duplicate `private` or `global` modifiers. Each run applies one fix per
-rule, so run it again until nothing changes, and review the result before you
-commit it.
+`--fix` rewrites the rule files in place. It:
+
+- renames the metadata fields `desc`, `author_name` and `created` to
+  `description`, `author` and `date`, if the rule does not have those yet and
+  `required_meta` does not list the old name
+- adds other missing required metadata fields with an empty value for you to
+  fill in
+- renames an unused string `$name` to `$_name`, which tells YARA and YRLint that
+  it is unused on purpose. It leaves the string alone if `$_name` is taken or if
+  a set in the condition, such as `$_*`, would include it
+- removes repeated `private` or `global` rule modifiers when `enforce_yara_x` is on
+
+Each run applies one fix per rule, so run it again until it reports no fixed
+issues, and review the result before you commit it.
 
 ## Configuration
 
@@ -158,7 +170,7 @@ requires a `reference` field and sets a rule name pattern.
 | `check_cross_rule_duplicates` | `false` | Accepted, but not implemented yet and has no effect |
 | `check_condition_order` | `true` | Suggest putting `filesize` and file header checks first |
 | `warn_large_loops` | `true` | Warn about loops with large iteration ranges |
-| `loop_max_size` | `1024` | Largest constant loop bound that is not flagged |
+| `loop_max_size` | `1024` | Largest distance between the ends of a loop's range that is not flagged. It is 10 for `(5000..5010)`, which is 11 iterations. For a range that depends on `filesize` but has a limit, such as `(0..filesize % 65536)`, an estimate of the largest distance counts, which can be too high. A range that grows with the file, such as `(0..filesize)`, is always flagged. A range that does not use `filesize` and whose end depends on matches or bytes, such as `(0..#a)` or `(0..uint32(0))`, is flagged only if it is too large in every file, so it can be larger than this without a warning. If the start can be below 0, as in `(int8(0)..1000)` or `(#a - @a..1000)`, and the end is fixed, the lowest start counts, and a start without a limit gives a warning with `no limit` in place of the distance. The variable of an outer loop has the limits of its range or list; other names count as 0 or more |
 | `check_rule_complexity` | `true` | Warn about deeply nested or very long conditions |
 | `max_condition_depth` | `5` | Maximum depth of nested parentheses in a condition |
 | `enforce_yara_x` | `false` | Flag constructs that YARA-X rejects |
@@ -189,6 +201,7 @@ YRLint checks for a wide range of issues, including:
 ### Structural Issues
 
 - Missing condition section
+- Strings that the condition uses but the rule does not define
 - Unbalanced structures (braces, parentheses)
 - With `enforce_yara_x`: duplicate rule modifiers, negative array indices, and
   `base64` on strings shorter than 3 bytes
@@ -208,8 +221,8 @@ YRLint checks for a wide range of issues, including:
 ### String Issues
 
 - Too many strings in a rule
-- Unused strings. Sets such as `them` and `$a*` are not resolved, so strings that a
-  condition uses only through a set are reported too
+- Strings that the condition does not use, either by name or through a set such as
+  `them` or `$a*`. Strings whose name starts with `$_` are not reported
 - Short strings that may match too frequently
 - Strings of one repeated character
 - Inefficient regex patterns
@@ -221,12 +234,15 @@ YRLint checks for a wide range of issues, including:
 - Inefficient condition ordering
 - Overly complex conditions
 - Use of disallowed modules
-- Use of `pe.is_pe` where a file header check is enough
+- Modules that a file imports but none of its rules use. A file with an `include`
+  is not checked, because the included rules may use the module
+- Use of the `pe` module only for `pe.is_pe`, where a file header check can be enough
 
 ## Exit Codes
 
 - `0`: No issues found, only info or warning issues found, or `--no-fail` was given
-- `1`: Error issues found or linter encountered a problem
+- `1`: Error issues found, or YRLint could not run, for example because a path does
+  not exist (also with `--no-fail`)
 - `2`: Invalid command-line arguments
 
 ## Contributing

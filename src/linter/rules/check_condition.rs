@@ -1,14 +1,17 @@
+use super::loops::{find_loops, LoopRange};
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
-use crate::parser::Rule;
+use crate::parser::{find_imports, has_includes, mask_literals, Rule};
 use regex::Regex;
+use std::collections::HashSet;
+use std::path::Path;
 
 /// Check rule condition for performance and correctness
 pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     let mut issues = Vec::new();
 
-    // Get the condition string
-    let condition = &rule.condition;
+    // Get the condition string, without its comments and literals
+    let condition = &mask_literals(&rule.condition);
 
     // Check for loops with large iteration ranges
     if config.warn_large_loops {
@@ -26,20 +29,41 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     }
 
     // Check for used modules and if they're allowed
-    check_allowed_modules(rule, config, &mut issues);
-
-    // Check for files that don't use their imports
-    check_unused_imports(rule, &mut issues);
+    check_allowed_modules(rule, condition, config, &mut issues);
 
     issues
 }
 
 /// Check for loops with large iteration ranges
 fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut Vec<LintIssue>) {
-    // Look for for-loops with filesize or large constant as bound
-    let loop_pattern = Regex::new(r"for\s+(?:\w+\s+)?\w+\s+in\s+\(.*?filesize").unwrap();
+    // Change the names of strings, which can be keywords such as `$for`
+    let string_name = Regex::new(r"([$#@!])([a-zA-Z0-9_]+)").unwrap();
+    let condition = &string_name.replace_all(condition, "${1}_$2");
 
-    if loop_pattern.is_match(condition) {
+    let is_large = |steps: i128| steps > config.loop_max_size as i128;
+    let mut over_filesize = false;
+    let mut largest_range = 0;
+    for LoopRange {
+        steps,
+        has_fixed_end,
+    } in find_loops(condition).ranges
+    {
+        if steps.uses_filesize {
+            // Without a limit, the number of steps grows with the file
+            over_filesize |= steps.highest.is_none_or(is_large);
+        } else {
+            // Matches and bytes can make a range longer, but only the steps that it has in
+            // every file count, unless its end is fixed
+            let counted = if has_fixed_end {
+                steps.highest.unwrap_or(i128::MAX)
+            } else {
+                steps.lowest.unwrap_or(0)
+            };
+            largest_range = largest_range.max(counted);
+        }
+    }
+
+    if over_filesize {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
@@ -51,28 +75,24 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         });
     }
 
-    // Also check for large numeric constants in loop bounds
-    let large_constant_pattern = Regex::new(r"for\s+\w+\s+in\s+\(\d+\s*\.\.\s*(\d+)").unwrap();
-
-    if let Some(captures) = large_constant_pattern.captures(condition) {
-        if let Some(bound) = captures.get(1) {
-            if let Ok(value) = bound.as_str().parse::<usize>() {
-                if value > config.loop_max_size {
-                    issues.push(LintIssue {
-                        rule_name: rule.name.clone(),
-                        file_path: rule.source_file.display().to_string(),
-                        line: rule.line_number,
-                        severity: IssueSeverity::Warning,
-                        code: "LARGE_LOOP_CONSTANT".to_string(),
-                        message: format!(
-                            "Loop uses a large upper bound: {} (max recommended: {})",
-                            value, config.loop_max_size
-                        ),
-                        suggested_fix: None, // No automatic fix, need more context
-                    });
-                }
-            }
-        }
+    if is_large(largest_range) {
+        issues.push(LintIssue {
+            rule_name: rule.name.clone(),
+            file_path: rule.source_file.display().to_string(),
+            line: rule.line_number,
+            severity: IssueSeverity::Warning,
+            code: "LARGE_LOOP_CONSTANT".to_string(),
+            message: format!(
+                "Loop goes over a large range: {} (max recommended: {})",
+                if largest_range == i128::MAX {
+                    "no limit".to_string()
+                } else {
+                    largest_range.to_string()
+                },
+                config.loop_max_size
+            ),
+            suggested_fix: None, // No automatic fix, need more context
+        });
     }
 }
 
@@ -82,8 +102,8 @@ fn check_condition_order(rule: &Rule, condition: &str, issues: &mut Vec<LintIssu
     let has_filesize = condition.contains("filesize");
 
     // Check if it has string checks
-    let has_strings = rule
-        .strings
+    let named_strings: Vec<_> = rule.strings.iter().filter(|s| !s.is_anonymous()).collect();
+    let has_strings = named_strings
         .iter()
         .any(|s| condition.contains(&s.identifier));
 
@@ -93,8 +113,8 @@ fn check_condition_order(rule: &Rule, condition: &str, issues: &mut Vec<LintIssu
         // to accurately determine the order of operations
 
         // Check for patterns like "string_check and filesize < X" (string check before filesize)
-        let string_then_filesize = rule.strings.iter().any(|s| {
-            let pattern = format!(r"{}\s+and\s+filesize", regex::escape(&s.identifier));
+        let string_then_filesize = named_strings.iter().any(|s| {
+            let pattern = format!(r"{}\s+and\s+filesize\b", regex::escape(&s.identifier));
             Regex::new(&pattern).unwrap().is_match(condition)
         });
 
@@ -117,7 +137,7 @@ fn check_condition_order(rule: &Rule, condition: &str, issues: &mut Vec<LintIssu
     let has_file_header_check = condition.contains("uint32(0)") || condition.contains("uint16(0)");
 
     // If we have a file header check but it's not at the beginning of the condition
-    if has_file_header_check && !condition.starts_with("uint") {
+    if has_file_header_check && !condition.trim_start().starts_with("uint") {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
@@ -186,7 +206,12 @@ fn check_rule_complexity(
 }
 
 /// Check for used modules and if they're allowed
-fn check_allowed_modules(rule: &Rule, config: &Config, issues: &mut Vec<LintIssue>) {
+fn check_allowed_modules(
+    rule: &Rule,
+    condition: &str,
+    config: &Config,
+    issues: &mut Vec<LintIssue>,
+) {
     for module in &rule.modules {
         if !config.allowed_modules.contains(module) {
             issues.push(LintIssue {
@@ -202,39 +227,71 @@ fn check_allowed_modules(rule: &Rule, config: &Config, issues: &mut Vec<LintIssu
     }
 
     // Check for unnecessary module usage (e.g., using pe module just for header check)
-    let condition = &rule.condition;
+    let pe_members: Vec<_> = Regex::new(r"\bpe\s*\.\s*(\w+)")
+        .unwrap()
+        .captures_iter(condition)
+        .map(|member| member.extract::<1>().1[0])
+        .collect();
+    let only_is_pe = !pe_members.is_empty() && pe_members.iter().all(|name| *name == "is_pe");
 
-    if rule.modules.contains(&"pe".to_string()) && condition.contains("pe.is_pe") {
-        // Suggest using uint32(0) instead of pe.is_pe
+    if rule.modules.contains(&"pe".to_string()) && only_is_pe {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
             line: rule.line_number,
             severity: IssueSeverity::Info,
             code: "UNNECESSARY_MODULE_USE".to_string(),
-            message:
-                "Consider using 'uint32(0) == 0x5A4D' instead of 'pe.is_pe' for better performance"
-                    .to_string(),
+            message: "The rule uses the pe module only for 'pe.is_pe'. If the 'MZ' bytes are \
+                      enough, 'uint16(0) == 0x5A4D' is faster, but it also matches files that \
+                      are not valid PE files"
+                .to_string(),
             suggested_fix: None, // No automatic fix, would need to rewrite the condition
         });
     }
 }
 
-/// Check for rules that don't use their imports
-fn check_unused_imports(rule: &Rule, issues: &mut Vec<LintIssue>) {
-    // This is a simplified placeholder - in a real implementation, we would need to
-    // analyze the AST to accurately detect imported modules that aren't used
+/// Check for modules that a file imports but none of its rules use
+///
+/// The rules of an included file can use the imports too, and they are not read
+/// here, so a file with an `include` gets no issue.
+pub fn check_unused_imports(file_path: &Path, content: &str, rules: &[Rule]) -> Vec<LintIssue> {
+    let masked = mask_literals(content);
+    if has_includes(&masked) {
+        return Vec::new();
+    }
 
-    // Example check: if the rule has an 'import pe' but doesn't use 'pe.' in the condition
-    if rule.source.contains("import pe") && !rule.condition.contains("pe.") {
-        issues.push(LintIssue {
-            rule_name: rule.name.clone(),
-            file_path: rule.source_file.display().to_string(),
-            line: rule.line_number,
+    let conditions: Vec<_> = rules
+        .iter()
+        .map(|rule| mask_literals(&rule.condition))
+        .collect();
+
+    let mut seen = HashSet::new();
+
+    find_imports(content, &masked)
+        .into_iter()
+        .filter(|(module, _)| {
+            // YARA allows a repeated import, and one report is enough
+            if !seen.insert(module.clone()) {
+                return false;
+            }
+            // The module name and a member. The name can follow a range (`..`), but not
+            // `$`, `#`, `@` or `!`, which make it a string, or the dot of another member.
+            // After the name, a second dot makes it the start of a range.
+            let usage = Regex::new(&format!(
+                r"(?:^|\w\s|\.\.|[^\w\s.$#@!])\s*{}\s*\.\s*[a-zA-Z_]",
+                regex::escape(module)
+            ))
+            .unwrap();
+            !conditions.iter().any(|condition| usage.is_match(condition))
+        })
+        .map(|(module, line)| LintIssue {
+            rule_name: String::new(),
+            file_path: file_path.display().to_string(),
+            line,
             severity: IssueSeverity::Warning,
             code: "UNUSED_IMPORT".to_string(),
-            message: "Rule imports 'pe' module but doesn't use it in the condition".to_string(),
+            message: format!("File imports the '{}' module but no rule uses it", module),
             suggested_fix: None, // Would need to remove the import
-        });
-    }
+        })
+        .collect()
 }

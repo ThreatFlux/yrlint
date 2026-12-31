@@ -61,7 +61,18 @@ pub struct Config {
     #[serde(default = "default_true", deserialize_with = "lenient::bool")]
     pub warn_large_loops: bool,
 
-    /// Largest constant loop bound that is not flagged
+    /// Largest distance between the ends of a loop's range that is not flagged. It is 10
+    /// for `(5000..5010)`, which is 11 iterations. For a range that depends on `filesize`
+    /// but has a limit, an estimate of the largest distance counts, which can be too high.
+    /// A range that grows with the file, such as `(0..filesize)`, is always flagged.
+    /// A range that does not use `filesize` and whose end depends on matches or bytes, such
+    /// as `(0..#a)` or `(0..uint32(0))`, is flagged only if it is too large in every file,
+    /// so it can be larger than this without a warning.
+    ///
+    /// If the end is fixed, the lowest start counts, also below 0: `(int8(0)..1000)` has a
+    /// distance of up to 1128. A start without a limit, as in `(#a - @a..1000)`, gives a
+    /// warning with "no limit" in place of the distance. The variable of an outer loop has
+    /// the limits of its range or list; other names count as 0 or more.
     #[serde(default = "default_loop_max_size", deserialize_with = "lenient::usize")]
     pub loop_max_size: usize,
 
