@@ -199,6 +199,9 @@ fn key_of_text(text: &str) -> u64 {
 
 pub type Limits = (Option<i64>, Option<i64>);
 
+/// The same, and whether the value depends on `filesize`
+pub type Known = (Option<i64>, Option<i64>, bool);
+
 /// The limits of the number without its sign, and whether it is negative, if it has the
 /// same sign in every file
 fn size_limits(value: &Value) -> Option<(i64, Option<i64>, bool)> {
@@ -417,13 +420,8 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
     Some(Value::unknown(key, low, high, uses_filesize))
 }
 
-/// Evaluate an expression without comments and literals. `None` means that it is not a
-/// complete integer expression, or has no value.
-pub fn evaluate(text: &str) -> Option<Value> {
-    evaluate_with(text, &Names::new())
-}
-
-/// The same, where the limits of some names are known
+/// Evaluate an expression without comments and literals, where something is known about
+/// some names. `None` means that it is not a complete integer expression, or has no value.
 pub fn evaluate_with(text: &str, names: &Names) -> Option<Value> {
     Parser {
         rest: text,
@@ -499,7 +497,7 @@ const OPERATORS: [&[&str]; 6] = [
 ];
 
 /// The lowest and highest values of names, as far as known
-pub type Names<'a> = HashMap<&'a str, Limits>;
+pub type Names<'a> = HashMap<&'a str, Known>;
 
 struct Parser<'a> {
     rest: &'a str,
@@ -616,9 +614,9 @@ impl<'a> Parser<'a> {
                 let member = OPERAND.find(rest)?;
                 self.rest = &rest[member.end()..];
             } else {
-                if let Some((low, high)) = self.names.get(token) {
+                if let Some(variable) = self.names.get(token) {
                     if self.rest.len() == after_token.len() {
-                        limits = (*low, *high, false);
+                        limits = *variable;
                     }
                 }
                 let key = key_of_text(&rest[..rest.len() - self.rest.len()]);
@@ -630,7 +628,7 @@ impl<'a> Parser<'a> {
 
     /// The lowest and highest value of a call, as far as its name and arguments tell, and
     /// whether they depend on `filesize`
-    fn call(&self, name: &str, arguments: &str) -> Option<(Option<i64>, Option<i64>, bool)> {
+    fn call(&self, name: &str, arguments: &str) -> Option<Known> {
         match name {
             "uint8" => return Some((Some(0), Some(0xFF), false)),
             "uint16" | "uint16be" => return Some((Some(0), Some(0xFFFF), false)),
@@ -681,6 +679,10 @@ fn number(literal: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn evaluate(text: &str) -> Option<Value> {
+        evaluate_with(text, &Names::new())
+    }
 
     #[test]
     fn test_constants() {

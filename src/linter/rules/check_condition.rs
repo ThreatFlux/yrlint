@@ -1,4 +1,4 @@
-use super::loops::{loop_ranges, LoopRange};
+use super::loops::{find_loops, LoopRange};
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{find_imports, has_includes, mask_literals, Rule};
@@ -46,7 +46,7 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
     for LoopRange {
         steps,
         has_fixed_end,
-    } in loop_ranges(condition)
+    } in find_loops(condition).ranges
     {
         if steps.uses_filesize {
             // Without a limit, the number of steps grows with the file

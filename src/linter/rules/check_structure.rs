@@ -1,5 +1,6 @@
 use super::check_strings::text_bytes;
-use super::expression::{evaluate, groups};
+use super::expression::{evaluate_with, groups};
+use super::loops::find_loops;
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{mask_literals, Rule};
@@ -44,9 +45,10 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
     }
 
     // Check for negative array indices (not allowed in YARA-X)
+    let loops = find_loops(&masked);
     let has_negative_index = groups(&masked).iter().any(|(start, text)| {
         masked[..*start].ends_with('[')
-            && evaluate(text)
+            && evaluate_with(text, &loops.names_at(*start))
                 .and_then(|index| index.highest())
                 .is_some_and(|highest| highest < 0)
     });

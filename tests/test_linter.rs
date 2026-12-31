@@ -718,6 +718,32 @@ fn test_loop_ranges() {
             None,
         ),
         ("$a and for any i in (-1..1) : ( for any j in (i.x..1024) : ( j > 0 ) )", None),
+        // The end is such a variable, and grows with the file or is limited
+        (
+            "$a and for any i in (filesize..filesize + 1) : ( for any j in (0..i) : ( j > 0 ) )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (3, filesize) : ( for any j in (0..i * 2) : ( j > 0 ) )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (filesize..filesize + 1) : ( for any j in (0..5) : ( for any k in (j..i) : ( k > 0 ) ) )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize % 1025) : ( for any j in (0..i + 1) : ( j > 0 ) )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize % 1025) : ( for any j in (0..i) : ( j > 0 ) )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize..filesize + 1) : ( for any j in (i..i + 1024) : ( j > 0 ) )",
+            None,
+        ),
+        ("$a and for any i in (#a..#a + 1) : ( for any j in (0..i) : ( j > 0 ) )", None),
         // The distance needs more than 64 bits
         (
             "$a and for any i in (-1..9223372036854775807) : ( i > 0 )",
@@ -1318,6 +1344,19 @@ fn test_spaces_do_not_hide_checks() {
     assert!(negative_index("$a and !a[ -1 ] > 0"));
     assert!(negative_index("$a and @a[@a[-1]] > 0"));
     assert!(!negative_index("$a and @a[ -1 + 2] > 0"));
+    // The variable of a loop
+    assert!(!negative_index(
+        "for any i in (-3..-2) : ( @a[-i - 1] > 0 )"
+    ));
+    assert!(negative_index("for any i in (-3..-2) : ( @a[i + 1] > 0 )"));
+    assert!(negative_index("for any i in (1..3) : ( @a[i - 4] > 0 )"));
+    assert!(!negative_index("for any i in (1..3) : ( @a[i - 3] > 0 )"));
+    assert!(negative_index(
+        "for any i in (1, 3) : ( for any j in (0..i) : ( @a[j - 4] > 0 ) )"
+    ));
+    assert!(!negative_index(
+        "for any i in (1..3) : ( $a at i ) and @a[i - 4] > 0"
+    ));
     // Negative whatever the byte is, or only for some
     assert!(negative_index("$a and @a[-(uint8(0) | 1)] > 0"));
     assert!(!negative_index("$a and @a[-uint8(0)] > 0"));

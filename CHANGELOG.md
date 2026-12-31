@@ -52,10 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not use `filesize`, such as `(0..#a)`, only the distance that it has in every file
   counts, so a range without a warning can still be a long one. With a fixed end, a
   start that can be below 0 counts from its lowest value: `(int8(0)..1000)` is long,
-  and so is `(i..1024)` in a loop with `i` from -1.
+  and so is `(i..1024)` in a loop with `i` from -1. `(0..i)` grows with the file in a
+  loop with `i` from `filesize`.
 - `MISSING_CONDITION` is also reported for a condition that has only comments.
 - `YARA_X_NEGATIVE_INDEX` works out the whole index: `@a[1 - 2]` is negative,
-  `@a[-1 + 2]` is not, and `@a[3 - filesize]` depends on the file.
+  `@a[-1 + 2]` is not, and `@a[3 - filesize]` depends on the file. In a loop with `i`
+  from 1 to 3, `@a[i - 4]` is negative.
 - Anonymous strings (`$ = "text"`) get the same checks of their value and modifiers
   as named strings. They were skipped before.
 - A string, regex, hex string or comment without an end is a parse error that

@@ -72,7 +72,7 @@ pub struct Config {
     /// If the end is fixed, the lowest start counts, also below 0: `(int8(0)..1000)` has a
     /// distance of up to 1128. A start without a limit, as in `(#a - @a..1000)`, gives a
     /// warning with "no limit" in place of the distance. The variable of an outer loop has
-    /// the limits of its range; other names count as 0 or more.
+    /// the limits of its range or list; other names count as 0 or more.
     #[serde(default = "default_loop_max_size", deserialize_with = "lenient::usize")]
     pub loop_max_size: usize,
 
