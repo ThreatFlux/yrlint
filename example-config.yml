@@ -50,7 +50,9 @@ check_condition_order: true
 # Warn about loops with large iteration ranges
 warn_large_loops: true
 
-# Largest constant loop bound that is not flagged
+# Most steps of a loop that are not flagged: (5000..5010) has 10. For a range that
+# depends on filesize but has a limit, the largest possible number of steps counts.
+# A range that grows with the file, such as (0..filesize), is always flagged.
 loop_max_size: 1024
 
 # Check for rule complexity (condition depth/size)
