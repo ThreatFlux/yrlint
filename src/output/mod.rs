@@ -81,7 +81,8 @@ fn print_text_format<W: Write>(results: &LintResults, out: &mut W) -> Result<()>
                     IssueSeverity::Info => "INFO",
                 };
 
-                let location = if is_file_level {
+                // A file that cannot be parsed has no line number here
+                let location = if is_file_level && issue.line > 0 {
                     format!("Line {}: ", issue.line)
                 } else {
                     String::new()
