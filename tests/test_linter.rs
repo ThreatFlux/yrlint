@@ -762,6 +762,22 @@ fn test_loop_ranges() {
             Some("LARGE_LOOP_RANGE"),
         ),
         (
+            "$a and for any i in (math.abs(filesize)..filesize + 1025) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (math.abs(filesize)..filesize + 1) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize..math.abs(filesize + 1024)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..math.abs(filesize) - filesize + 9) : ( i > 0 )",
+            None,
+        ),
+        (
             "$a and for any i in (0..math.count(0, 0, filesize)) : ( i > 0 )",
             Some("LARGE_LOOP_RANGE"),
         ),

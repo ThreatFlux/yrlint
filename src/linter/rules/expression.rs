@@ -324,6 +324,15 @@ fn keeps_all_bits(value: &Value, bits: i64) -> bool {
     limits.all(|limit| limit.checked_mul(1 << bits).is_some())
 }
 
+/// Whether the value is from 0 to below `end` in every file
+fn is_in_range(value: &Value, end: &Value) -> bool {
+    let below = value
+        .highest()
+        .zip(end.lowest())
+        .is_some_and(|(high, end)| high < end);
+    below && value.lowest().is_some_and(|low| low >= 0)
+}
+
 /// The value of an operation. `None` means that it has none, as after a division by 0.
 fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
     if matches!(operator, "<<" | ">>") {
@@ -363,6 +372,7 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         ("|" | "&", ..) if left == right => return Some(left),
         ("^" | "%", ..) if left == right => return Some(Value::number(0)),
         ("\\", ..) if left == right => return Some(Value::number(1)),
+        ("%", ..) if is_in_range(&left, &right) => return Some(left),
         _ => {}
     }
 
@@ -617,7 +627,10 @@ impl<'a> Parser<'a> {
             } else if self.take(&["("]).is_some() {
                 let name: String = token.split_whitespace().collect();
                 let arguments = self.group()?;
-                limits = self.call(&name, arguments).unwrap_or(limits);
+                let key = key_of_text(&rest[..rest.len() - self.rest.len()]);
+                if let Some(value) = self.call(&name, arguments, key) {
+                    return Some(value);
+                }
             } else if self.take(&["["]).is_some() {
                 self.group()?;
             } else if !self.rest.trim_start().starts_with("..") && self.take(&["."]).is_some() {
@@ -637,64 +650,83 @@ impl<'a> Parser<'a> {
         }
     }
 
-    /// The lowest and highest value of a call, as far as its name and arguments tell, and
-    /// whether they depend on `filesize`
-    fn call(&self, name: &str, arguments: &str) -> Option<Known> {
-        match name {
-            "uint8" => return Some((Some(0), Some(0xFF), false)),
-            "uint16" | "uint16be" => return Some((Some(0), Some(0xFFFF), false)),
-            "uint32" | "uint32be" => return Some((Some(0), Some(0xFFFF_FFFF), false)),
-            "int8" => return Some((Some(i8::MIN.into()), Some(i8::MAX.into()), false)),
-            "int16" | "int16be" => {
-                return Some((Some(i16::MIN.into()), Some(i16::MAX.into()), false));
-            }
-            "int32" | "int32be" => {
-                return Some((Some(i32::MIN.into()), Some(i32::MAX.into()), false));
-            }
-            "string.to_int" => return Some((None, None, false)),
-            "math.mode" => return Some((Some(0), Some(0xFF), false)),
-            "math.to_number" => return Some((Some(0), Some(1), false)),
-            _ => {}
+    /// The value of a call, if its name and arguments tell more than that it is 0 or more
+    fn call(&self, name: &str, arguments: &str, key: u64) -> Option<Value> {
+        if let Some((low, high)) = limits_of_function(name) {
+            return Some(Value::unknown(key, low, high, false));
         }
-        let arguments = split_list(arguments);
-        // The number of bytes from the first to the second argument
-        if name == "math.count" && arguments.len() == 3 {
-            let size = self.nested(arguments[2])?;
-            return Some((Some(0), size.highest(), size.uses_filesize()));
+        let evaluate = |text: &&str| self.nested(text);
+        match (name, split_list(arguments).as_slice()) {
+            // The number of bytes from the first to the second argument
+            ("math.count", [_, _, size]) => {
+                let size = evaluate(size)?;
+                let uses_filesize = size.uses_filesize();
+                Some(Value::unknown(key, Some(0), size.highest(), uses_filesize))
+            }
+            ("math.abs", [value]) => absolute(evaluate(value)?, key),
+            ("math.min", [a, b]) => Some(smaller(evaluate(a)?, evaluate(b)?, key)),
+            ("math.max", [a, b]) => Some(larger(evaluate(a)?, evaluate(b)?, key)),
+            _ => None,
         }
-        let values: Option<Vec<_>> = arguments.iter().map(|text| self.nested(text)).collect();
-        let values = values?;
-        let (low, high) = match (name, values.as_slice()) {
-            ("math.abs", [value]) => absolute_limits(value.limits()),
-            ("math.min", [first, second]) => {
-                let highest = [first.highest(), second.highest()];
-                let both = first.lowest().zip(second.lowest());
-                (
-                    both.map(|(a, b)| a.min(b)),
-                    highest.into_iter().flatten().min(),
-                )
-            }
-            ("math.max", [first, second]) => {
-                let lowest = [first.lowest(), second.lowest()];
-                let both = first.highest().zip(second.highest());
-                (
-                    lowest.into_iter().flatten().max(),
-                    both.map(|(a, b)| a.max(b)),
-                )
-            }
-            _ => return None,
-        };
-        Some((low, high, values.iter().any(Value::uses_filesize)))
     }
 }
 
-/// The limits of a value without its sign
-fn absolute_limits((low, high): Limits) -> Limits {
-    let ends = [low, high].map(|end| end.and_then(i64::checked_abs));
-    let nearest = ends.into_iter().flatten().min();
-    let is_on_one_side = low.is_some_and(|low| low >= 0) || high.is_some_and(|high| high <= 0);
-    let farthest = ends[0].zip(ends[1]).map(|(low, high)| low.max(high));
-    (nearest.filter(|_| is_on_one_side).or(Some(0)), farthest)
+/// The value without its sign. If the sign is known, it cancels out against the value.
+fn absolute(value: Value, key: u64) -> Option<Value> {
+    let (low, high) = value.limits();
+    if low.is_some_and(|low| low >= 0) {
+        return Some(value);
+    }
+    if high.is_some_and(|high| high <= 0) {
+        return value.times(-1);
+    }
+    let ends = low.and_then(i64::checked_neg).zip(high);
+    let high = ends.map(|(low, high)| low.max(high));
+    Some(Value::unknown(key, Some(0), high, value.uses_filesize()))
+}
+
+/// The smaller value: one of the two, if the text tells which
+fn smaller(a: Value, b: Value, key: u64) -> Value {
+    let steps = b.steps_from(&a);
+    if steps.lowest.is_some_and(|steps| steps >= 0) {
+        return a;
+    }
+    if steps.highest.is_some_and(|steps| steps <= 0) {
+        return b;
+    }
+    let low = a.lowest().zip(b.lowest()).map(|(a, b)| a.min(b));
+    let high = [a.highest(), b.highest()].into_iter().flatten().min();
+    Value::unknown(key, low, high, a.uses_filesize() || b.uses_filesize())
+}
+
+/// The larger value: one of the two, if the text tells which
+fn larger(a: Value, b: Value, key: u64) -> Value {
+    let steps = b.steps_from(&a);
+    if steps.lowest.is_some_and(|steps| steps >= 0) {
+        return b;
+    }
+    if steps.highest.is_some_and(|steps| steps <= 0) {
+        return a;
+    }
+    let low = [a.lowest(), b.lowest()].into_iter().flatten().max();
+    let high = a.highest().zip(b.highest()).map(|(a, b)| a.max(b));
+    Value::unknown(key, low, high, a.uses_filesize() || b.uses_filesize())
+}
+
+/// The lowest and highest value of a function, whatever its arguments are
+fn limits_of_function(name: &str) -> Option<Limits> {
+    let (low, high) = match name {
+        "uint8" | "math.mode" => (0, 0xFF),
+        "uint16" | "uint16be" => (0, 0xFFFF),
+        "uint32" | "uint32be" => (0, 0xFFFF_FFFF),
+        "int8" => (i8::MIN.into(), i8::MAX.into()),
+        "int16" | "int16be" => (i16::MIN.into(), i16::MAX.into()),
+        "int32" | "int32be" => (i32::MIN.into(), i32::MAX.into()),
+        "math.to_number" => (0, 1),
+        "string.to_int" => return Some((None, None)),
+        _ => return None,
+    };
+    Some((Some(low), Some(high)))
 }
 
 /// The value of an integer literal, such as `10`, `0x1F`, `0o17` or `2MB`
@@ -739,6 +771,14 @@ mod tests {
             ("2KB + 1MB", 2048 + 1048576),
             ("math . max(3, math.min(4, 5))", 4),
             ("math.abs(-3) + math.abs(4)", 7),
+            // One of the arguments, whatever the file size is
+            ("math.abs(filesize) + 1 - filesize", 1),
+            ("math.abs(-filesize - 1) - filesize", 1),
+            ("math.max(filesize, filesize - 4) - filesize", 0),
+            ("filesize - math.min(filesize, filesize - 4)", 4),
+            ("math.max(-1, filesize) - filesize", 0),
+            ("math.min(math.max(filesize, 0), -#a) + #a", 0),
+            ("(filesize % 16) % 16 - filesize % 16", 0),
             ("filesize - 4 - (filesize - 20)", 16),
             ("(filesize \\ 2) * 0", 0),
             ("0 * #a", 0),
@@ -791,6 +831,12 @@ mod tests {
             ("filesize % 10", Some(0), Some(9), true),
             ("(filesize - 1) % 10", Some(-1), Some(9), true),
             ("-1 - filesize % 10", Some(-10), Some(-1), true),
+            (
+                "math.max(filesize - 9, filesize) - filesize + #a",
+                Some(0),
+                None,
+                false,
+            ),
             ("filesize & 0xF0", Some(0), Some(0xF0), true),
             ("filesize & 5 | 8", Some(8), Some(15), true),
             ("filesize | 1", Some(1), None, true),
