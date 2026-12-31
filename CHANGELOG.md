@@ -78,6 +78,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [0.1.10] - 2026-11-13
 
 ### Changed
+- The Docker build uses the official Rust 1.100.0 image, pinned by digest, and no longer
+  bootstraps the compiler from the 1.99.1 image. Requested components are installed
+  before the nonroot build and the compiler version is asserted.
 - Adopted the verified shared release workflow for current-main publishing
   and read-only feature previews.
 
@@ -85,8 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Updated Rust to 1.100.0 across local development, CI, releases and Docker.
-  The official Rust 1.100 image is pinned by digest; requested components are
-  installed before the nonroot build and the compiler version is asserted.
+  The pinned 1.99.1 image only bootstraps the compiler until official 1.100
+  container tags are available; the compiled Rust version is asserted.
 
 ## [0.1.6] - 2026-10-21
 
