@@ -687,6 +687,9 @@ fn absolute(value: Value, key: u64) -> Option<Value> {
 
 /// The smaller value: one of the two, if the text tells which
 fn smaller(a: Value, b: Value, key: u64) -> Value {
+    if can_differ_in_sign(&a, &b) {
+        return either(&a, &b, key);
+    }
     let steps = b.steps_from(&a);
     if steps.lowest.is_some_and(|steps| steps >= 0) {
         return a;
@@ -701,6 +704,9 @@ fn smaller(a: Value, b: Value, key: u64) -> Value {
 
 /// The larger value: one of the two, if the text tells which
 fn larger(a: Value, b: Value, key: u64) -> Value {
+    if can_differ_in_sign(&a, &b) {
+        return either(&a, &b, key);
+    }
     let steps = b.steps_from(&a);
     if steps.lowest.is_some_and(|steps| steps >= 0) {
         return b;
@@ -709,6 +715,22 @@ fn larger(a: Value, b: Value, key: u64) -> Value {
         return a;
     }
     let low = [a.lowest(), b.lowest()].into_iter().flatten().max();
+    let high = a.highest().zip(b.highest()).map(|(a, b)| a.max(b));
+    Value::unknown(key, low, high, a.uses_filesize() || b.uses_filesize())
+}
+
+/// Whether one value can be below 0 where the other is not. Then the engines do not agree
+/// which one is smaller: YARA compares the bits without a sign, so that -1 is the largest
+/// number, and YARA-X compares the numbers.
+fn can_differ_in_sign(a: &Value, b: &Value) -> bool {
+    let both = |test: fn(&Value) -> bool| test(a) && test(b);
+    !both(|value| value.lowest().is_some_and(|low| low >= 0))
+        && !both(|value| value.highest().is_some_and(|high| high < 0))
+}
+
+/// One of two values, where the text does not tell which
+fn either(a: &Value, b: &Value, key: u64) -> Value {
+    let low = a.lowest().zip(b.lowest()).map(|(a, b)| a.min(b));
     let high = a.highest().zip(b.highest()).map(|(a, b)| a.max(b));
     Value::unknown(key, low, high, a.uses_filesize() || b.uses_filesize())
 }
@@ -774,10 +796,10 @@ mod tests {
             // One of the arguments, whatever the file size is
             ("math.abs(filesize) + 1 - filesize", 1),
             ("math.abs(-filesize - 1) - filesize", 1),
-            ("math.max(filesize, filesize - 4) - filesize", 0),
-            ("filesize - math.min(filesize, filesize - 4)", 4),
-            ("math.max(-1, filesize) - filesize", 0),
-            ("math.min(math.max(filesize, 0), -#a) + #a", 0),
+            ("math.max(filesize, filesize + 4) - filesize", 4),
+            ("filesize - math.min(filesize + 4, filesize)", 0),
+            ("math.max(-1, -filesize - 2)", -1),
+            ("math.min(-1, -filesize - 2) + filesize", -2),
             ("(filesize % 16) % 16 - filesize % 16", 0),
             ("filesize - 4 - (filesize - 20)", 16),
             ("(filesize \\ 2) * 0", 0),
@@ -831,12 +853,12 @@ mod tests {
             ("filesize % 10", Some(0), Some(9), true),
             ("(filesize - 1) % 10", Some(-1), Some(9), true),
             ("-1 - filesize % 10", Some(-10), Some(-1), true),
-            (
-                "math.max(filesize - 9, filesize) - filesize + #a",
-                Some(0),
-                None,
-                false,
-            ),
+            // The engines do not agree which one is smaller if the signs differ
+            ("math.max(-1, filesize)", Some(-1), None, true),
+            ("math.min(-1, filesize)", Some(-1), None, true),
+            ("math.min(-1, 5)", Some(-1), Some(5), false),
+            ("math.max(int8(0), 5)", Some(-128), Some(127), false),
+            ("math.min(filesize - 4, 9)", Some(-4), None, true),
             ("filesize & 0xF0", Some(0), Some(0xF0), true),
             ("filesize & 5 | 8", Some(8), Some(15), true),
             ("filesize | 1", Some(1), None, true),

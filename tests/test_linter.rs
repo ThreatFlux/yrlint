@@ -785,6 +785,23 @@ fn test_loop_ranges() {
             "$a and for any i in (0..math.mode(0, filesize)) : ( i > 0 )",
             None,
         ),
+        // For YARA, -1 is larger than each file size, and for YARA-X it is smaller
+        (
+            "$a and for any i in (0..filesize - math.max(-1, filesize)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..math.min(-1, filesize)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize - math.max(0, filesize)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..math.min(1, filesize)) : ( i > 0 )",
+            None,
+        ),
         // The distance needs more than 64 bits
         (
             "$a and for any i in (-1..9223372036854775807) : ( i > 0 )",
