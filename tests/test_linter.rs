@@ -643,6 +643,19 @@ fn test_loop_ranges() {
             "$a and for any i in (5000 + ((#a - @a) >> 62)..10000 + #a) : ( i > 0 )",
             Some("LARGE_LOOP_CONSTANT"),
         ),
+        // The start is from -2 to 1, or from -2048 to 2047
+        (
+            "$a and for any i in (((#a - @a) >> 62)..1024) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (((#a - @a) >> 62)..1022) : ( i > 0 )", None),
+        (
+            "$a and for any i in (((#a - @a) >> 52)..10) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        // These limits are far beyond the size of a file, so the start counts as 0 or more
+        ("$a and for any i in (((#a - @a) >> 16)..1024) : ( i > 0 )", None),
+        ("$a and for any i in ((#a - @a) \\ 1000..1024) : ( i > 0 )", None),
         // The start is less than 0 in every file
         (
             "$a and for any i in (((#a - @a) >> 62) - 5000..10) : ( i > 0 )",

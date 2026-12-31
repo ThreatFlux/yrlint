@@ -9,6 +9,10 @@ use std::sync::LazyLock;
 /// How deep brackets and signs may be nested, so that no input uses up the stack
 const MAX_DEPTH: usize = 50;
 
+/// No file is this large. A limit that is farther away tells nothing, as those of any
+/// number of 64 bits after a short shift or a small division.
+const MAX_FILESIZE: i64 = 1 << 40;
+
 /// A number, or a name: a built-in, a loop variable, a string or a module member
 static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:[0-9]\w*|[$#@!]\w*|[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)").unwrap()
@@ -23,8 +27,6 @@ struct Term {
     low: Option<i64>,
     high: Option<i64>,
     uses_filesize: bool,
-    /// The limits are only those that any number has after a shift or a division
-    is_any: bool,
 }
 
 /// What the text tells about the value of an integer expression: the sum of a number and
@@ -54,7 +56,6 @@ impl Value {
             low,
             high,
             uses_filesize,
-            is_any: false,
         };
         Value {
             terms: BTreeMap::from([(key, term)]),
@@ -103,9 +104,13 @@ impl Value {
         (low, high)
     }
 
-    /// Whether nothing in the text limits it
-    fn is_any(&self) -> bool {
-        self.limits() == (None, None) || self.terms.values().any(|term| term.is_any)
+    /// Whether the text does not tell if it can be less than 0
+    fn can_have_any_sign(&self) -> bool {
+        match self.limits() {
+            (None, None) => true,
+            (Some(low), high) => low < -MAX_FILESIZE && high.is_none_or(|high| high >= 0),
+            _ => false,
+        }
     }
 
     pub fn uses_filesize(&self) -> bool {
@@ -145,12 +150,10 @@ impl Value {
 
     /// The number of steps from the value `lower` to this one
     pub fn steps_from(&self, lower: Self) -> Option<Self> {
-        let is_negative = lower.highest().is_some_and(|high| high < 0);
-        let nothing_known = lower.is_any() && !is_negative && !lower.uses_filesize();
+        let is_offset = lower.can_have_any_sign() && !lower.uses_filesize();
         let steps = self.clone().plus(lower.times(-1)?)?;
-        if nothing_known && (steps.highest().is_none() || steps.is_any()) {
-            // Files have no negative offsets, so such a start is 0 or more. That can be less
-            // than what limits it.
+        if is_offset {
+            // Files have no negative offsets, so such a start is 0 or more
             let highest = [steps.highest(), self.highest()].into_iter().flatten();
             return Some(Self::unknown(
                 key_of(&steps),
@@ -394,11 +397,8 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         sides.sort_unstable();
     }
     let uses_filesize = left.uses_filesize() || right.uses_filesize();
-    let mut value = Value::unknown(key_of((operator, sides)), low, high, uses_filesize);
-    for term in value.terms.values_mut() {
-        term.is_any = matches!(operator, ">>" | "\\") && left.is_any();
-    }
-    Some(value)
+    let key = key_of((operator, sides));
+    Some(Value::unknown(key, low, high, uses_filesize))
 }
 
 /// Evaluate an expression without comments and literals. `None` means that it is not a
