@@ -232,37 +232,51 @@ pub(crate) fn find_string_references(masked_condition: &str) -> Vec<String> {
     references
 }
 
+/// Return the line number of an offset
+fn line_at(content: &str, offset: usize) -> usize {
+    content[..offset].matches('\n').count() + 1
+}
+
 /// List the modules a file imports, with their line numbers; `masked` is its
 /// content from `mask_literals`
 pub(crate) fn find_imports(content: &str, masked: &str) -> Vec<(String, usize)> {
-    let module_pattern = Regex::new(r#"import\s+"([a-zA-Z0-9_]+)"#).unwrap();
+    let module_pattern = Regex::new(r#"\bimport\s+"([^"]*)""#).unwrap();
 
     module_pattern
-        .captures_iter(content)
-        .filter_map(|cap| Some((cap.get(0)?.start(), cap.get(1)?.as_str())))
-        .filter(|(start, _)| masked[*start..].starts_with("import"))
-        .map(|(start, module)| {
-            let line = content[..start].matches('\n').count() + 1;
-            (module.to_string(), line)
-        })
+        .captures_iter(masked)
+        .filter_map(|cap| Some((cap.get(0)?.start(), cap.get(1)?.range())))
+        .map(|(start, module)| (content[module].to_string(), line_at(content, start)))
         .collect()
 }
 
 /// Parse a YARA rule file
 pub fn parse_file<P: AsRef<Path>>(path: P) -> Result<Vec<Rule>> {
     let path = path.as_ref();
-    let content = fs::read_to_string(path)
-        .with_context(|| format!("Failed to read YARA rule file: {}", path.display()))?;
+    let content = read_file(path)?;
 
     parse_content(&content, path)
 }
 
+/// Read a YARA rule file
+pub(crate) fn read_file(path: &Path) -> Result<String> {
+    fs::read_to_string(path)
+        .with_context(|| format!("Failed to read YARA rule file: {}", path.display()))
+}
+
 /// Parse YARA rule content
 pub fn parse_content<P: AsRef<Path>>(content: &str, path: P) -> Result<Vec<Rule>> {
-    let path = path.as_ref();
+    parse_with_ranges(content, path.as_ref()).map(|(rules, _)| rules)
+}
+
+/// Parse YARA rule content, and return the byte range of each rule in it too
+pub(crate) fn parse_with_ranges(
+    content: &str,
+    path: &Path,
+) -> Result<(Vec<Rule>, Vec<Range<usize>>)> {
     debug!("Parsing YARA file: {}", path.display());
 
     let mut rules = Vec::new();
+    let mut ranges = Vec::new();
 
     let rule_regex = r"(?m)^(?:(?:\s*(?:global|private)\s+)*?)rule\s+([a-zA-Z0-9_]+)(?:\s*:\s*([a-zA-Z0-9_\s]+))?\s*\{";
     let rule_pattern = match Regex::new(rule_regex) {
@@ -294,7 +308,9 @@ pub fn parse_content<P: AsRef<Path>>(content: &str, path: P) -> Result<Vec<Rule>
 
         let name = cap.get(1).map_or("", |m| m.as_str()).to_string();
 
-        let start = offset + full_match.start();
+        // The match can begin with blank lines and comments, which are not the rule
+        let header = full_match.as_str().trim_start();
+        let start = offset + full_match.end() - header.len();
         let open_brace = offset + full_match.end() - 1;
         let mut index = open_brace + 1;
         let mut depth = 1;
@@ -326,8 +342,6 @@ pub fn parse_content<P: AsRef<Path>>(content: &str, path: P) -> Result<Vec<Rule>
             .map(|s| s.to_string())
             .collect::<Vec<_>>();
 
-        let line_number = content[..start].lines().count() + 1;
-
         let modifiers = modifiers_pattern
             .captures_iter(full_match.as_str())
             .filter_map(|m| m.get(1))
@@ -352,7 +366,7 @@ pub fn parse_content<P: AsRef<Path>>(content: &str, path: P) -> Result<Vec<Rule>
             tags,
             modifiers,
             source_file: path.to_path_buf(),
-            line_number,
+            line_number: line_at(content, start),
             metadata,
             strings,
             string_refs,
@@ -360,6 +374,7 @@ pub fn parse_content<P: AsRef<Path>>(content: &str, path: P) -> Result<Vec<Rule>
             modules: modules.clone(),
             source: rule_text.to_string(),
         });
+        ranges.push(start..index);
 
         offset = close_brace + 1;
     }
@@ -373,7 +388,7 @@ pub fn parse_content<P: AsRef<Path>>(content: &str, path: P) -> Result<Vec<Rule>
         rules.len(),
         path.display()
     );
-    Ok(rules)
+    Ok((rules, ranges))
 }
 
 /// Extract metadata from rule body
@@ -381,9 +396,10 @@ fn extract_metadata(rule_body: &str, masked_body: &str) -> Result<HashMap<String
     let mut metadata = HashMap::new();
 
     if let Some(section) = find_section(masked_body, "meta") {
-        let meta_content = &rule_body[section];
+        let meta_content = &rule_body[section.clone()];
 
-        // Match key = value pairs
+        // Match key = value pairs in the masked text, and read their values from
+        // the same place in the source
         let kv_regex = r#"([a-zA-Z0-9_]+)\s*=\s*(?:"([^"]*)"|([0-9]+)|true|false)"#;
         let kv_pattern = match Regex::new(kv_regex) {
             Ok(re) => re,
@@ -394,12 +410,12 @@ fn extract_metadata(rule_body: &str, masked_body: &str) -> Result<HashMap<String
             }
         };
 
-        for kv_cap in kv_pattern.captures_iter(meta_content) {
+        for kv_cap in kv_pattern.captures_iter(&masked_body[section]) {
             let key = kv_cap.get(1).map_or("", |m| m.as_str()).to_string();
             let value = kv_cap
                 .get(2)
                 .or_else(|| kv_cap.get(3))
-                .map_or("", |m| m.as_str())
+                .map_or("", |m| &meta_content[m.range()])
                 .to_string();
 
             if !key.is_empty() {
@@ -424,6 +440,7 @@ fn extract_strings(
 
     if let Some(section) = find_section(masked_body, "strings") {
         let strings_content = &rule_body[section.clone()];
+        let masked_content = &masked_body[section];
         let compile = |pattern: &str| {
             Regex::new(pattern)
                 .map_err(|e| ParseError::ParseError(format!("Invalid string regex: {}", e)))
@@ -438,7 +455,7 @@ fn extract_strings(
         // Regex strings: /regex/ modifiers
         let regex_pattern = compile(r"^/([^/]*)/\s*([a-z]*)")?;
 
-        for definition in definition_pattern.captures_iter(&masked_body[section]) {
+        for definition in definition_pattern.captures_iter(masked_content) {
             let Some(delimiter) = definition.get(2) else {
                 continue;
             };
@@ -455,22 +472,31 @@ fn extract_strings(
 
             let identifier = format!("${}", &definition[1]);
             let is_private = identifier.starts_with("$_");
-            let value_cap = value_pattern.captures(&strings_content[delimiter.start()..]);
+            // Match the masked text, where only the delimiters of the value are left
+            let source = &strings_content[delimiter.start()..];
+            let masked_value = &masked_content[delimiter.start()..];
+            let value_cap = value_pattern.captures(masked_value);
             let group = |index| {
                 value_cap
                     .as_ref()
                     .and_then(|cap| cap.get(index))
-                    .map_or("", |m| m.as_str())
+                    .map_or(0..0, |m| m.range())
             };
             let modifiers = match string_type {
-                StringType::Regex => group(2).chars().map(|c| c.to_string()).collect(),
-                _ => group(2).split_whitespace().map(str::to_string).collect(),
+                StringType::Regex => masked_value[group(2)]
+                    .chars()
+                    .map(|c| c.to_string())
+                    .collect(),
+                _ => masked_value[group(2)]
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect(),
             };
 
             strings.push(StringDefinition {
                 identifier,
                 string_type,
-                value: group(1).to_string(),
+                value: source[group(1)].to_string(),
                 modifiers,
                 is_private,
             });

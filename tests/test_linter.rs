@@ -383,3 +383,135 @@ fn test_is_pe_advice_uses_a_two_byte_check() {
     assert_eq!(advice.len(), 1);
     assert!(advice[0].contains("'uint16(0) == 0x5A4D'"), "{}", advice[0]);
 }
+
+#[test]
+fn test_fix_leaves_a_commented_copy_of_the_rule_alone() {
+    let rule = "rule test_rule { condition: true }";
+    let fixed_rule =
+        "rule test_rule {\n    meta:\n        description = \"\"\n    condition: true }";
+    for (before, after) in [
+        ("// ", "\n"),
+        ("// ", "\r\n"),
+        ("/* ", " */\n"),
+        ("/*\n", "\n*/\n"),
+        ("// é → ", " 規則\n"),
+    ] {
+        let comment = format!("{before}{rule}{after}");
+        let trailer = format!("\n{comment}");
+        let content = format!("{comment}{rule}{trailer}");
+        let (results, fixed) = lint_content(&content, true);
+
+        assert_eq!(results.fixed_count, 1, "{content}");
+        assert_eq!(fixed, format!("{comment}{fixed_rule}{trailer}"));
+    }
+
+    // The copy is in a string of an earlier rule
+    let first = rule_with(&format!("        $a = \"{rule}\""), "$a")
+        .replace("test_rule {\n", "first_rule {\n");
+    let (results, fixed) = lint_content(&format!("{first}{rule}\n"), true);
+    assert_eq!(results.fixed_count, 1);
+    assert_eq!(fixed, format!("{first}{fixed_rule}\n"));
+}
+
+#[test]
+fn test_fix_updates_every_rule_with_the_same_text() {
+    let rule = "rule test_rule {\r\n    meta:\r\n        // é\r\n        desc = \"é\"\r\n        author = \"a\"\r\n        date = \"d\"\r\n    condition:\r\n        true\r\n}\r\n";
+    let (results, fixed) = lint_content(&rule.repeat(3), true);
+
+    assert_eq!(results.fixed_count, 3);
+    assert_eq!(fixed, rule.replace("desc", "description").repeat(3));
+}
+
+#[test]
+fn test_fix_applies_one_fix_per_rule_and_run() {
+    // Both rules need several fixes, and each fix moves the text after it
+    let rule = |name: &str, meta: &str, string: &str| {
+        format!("// rule {name} {{ desc = 1 }}\nprivate rule {name} {{\n    meta:\n{meta}    strings:\n        ${string} = \"text\"\n    condition:\n        true\n}}\n")
+    };
+    let start = "        desc = \"é\"\n        author_name = \"a\"\n        date = \"d\"\n";
+    let end = start
+        .replace("desc", "description")
+        .replace("author_name", "author");
+    let mut content = rule("first_rule", start, "a") + &rule("second_rule", start, "a");
+    for _ in 0..3 {
+        let (results, fixed) = lint_content(&content, true);
+        assert_eq!(results.fixed_count, 2);
+        content = fixed;
+    }
+
+    assert_eq!(
+        content,
+        rule("first_rule", &end, "_a") + &rule("second_rule", &end, "_a")
+    );
+    assert_eq!(lint_content(&content, true).0.fixed_count, 0);
+}
+
+#[test]
+fn test_commented_metadata_does_not_count() {
+    for comment in [
+        "// author = \"old\"",
+        "/* author = \"old\" */",
+        "/*\n        author = \"old\"\n        */",
+        "// é author = \"old\"\r",
+    ] {
+        let content = rule_with("        $a = \"text\"", "$a")
+            .replace("        author = \"a\"\n", &format!("        {comment}\n"));
+        let (results, fixed) = lint_content(&content, true);
+
+        assert_eq!(
+            messages(&results, "MISSING_REQUIRED_META"),
+            ["Rule is missing required metadata field 'author'"],
+            "{comment}"
+        );
+        assert_eq!(results.fixed_count, 1);
+        assert!(fixed.contains("\n        author = \"\""), "{fixed}");
+        assert_eq!(fixed.matches(comment).count(), 1, "{fixed}");
+        assert!(messages(&lint_content(&fixed, false).0, "MISSING_REQUIRED_META").is_empty());
+    }
+}
+
+/// Lint `content` with the YARA-X checks on, and return the issue codes, the
+/// number of fixes and the file afterwards.
+fn lint_yara_x(content: &str) -> (Vec<String>, usize, String) {
+    let temp_dir = tempdir().unwrap();
+    let file_path = temp_dir.path().join("rule.yar");
+    fs::write(&file_path, content).unwrap();
+    let config = Config {
+        enforce_yara_x: true,
+        ..Config::default()
+    };
+    let results = lint_files(&[&file_path], &config, true).unwrap();
+    let codes = results.issues.iter().map(|i| i.code.clone()).collect();
+    let fixed = fs::read_to_string(&file_path).unwrap();
+    (codes, results.fixed_count, fixed)
+}
+
+#[test]
+fn test_duplicate_modifier_fix_only_edits_code() {
+    let rule = rule_with(
+        "        // private private, global global\n        $a = \"private private global global\"",
+        "$a",
+    );
+    let (codes, fixed_count, unchanged) = lint_yara_x(&rule);
+    assert_eq!((codes.len(), fixed_count), (0, 0), "{codes:?}");
+    assert_eq!(unchanged, rule);
+
+    for modifier in ["private", "global"] {
+        let comment = format!("// {modifier} {modifier} rule\n");
+        let content = format!("{comment}{modifier} {modifier} {rule}");
+        let (codes, fixed_count, fixed) = lint_yara_x(&content);
+        assert_eq!(codes, ["YARA_X_DUPLICATE_MODIFIER"]);
+        assert_eq!(fixed_count, 1);
+        assert_eq!(fixed, format!("{comment}{modifier} {rule}"));
+    }
+}
+
+#[test]
+fn test_checks_ignore_comments_and_literals() {
+    let content = rule_with(
+        "        $a = \"text (\" // ( { [-1]\n        $b = /[-a-z]long\\(/\n        $c = { 90 91 92 /* ?? ?? ?? ?????????? */ 93 }",
+        "// pe.is_pe ((((((((((((( $a and filesize\n        uint16(0) == 0x5A4D and /* for any i in (0..filesize) */ all of them",
+    );
+    let (codes, _, _) = lint_yara_x(&format!("import \"pe\"\n{content}"));
+    assert_eq!(codes, ["UNUSED_IMPORT"]);
+}

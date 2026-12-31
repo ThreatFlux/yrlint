@@ -1,6 +1,7 @@
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
-use crate::parser::Rule;
+use crate::parser::{mask_literals, Rule};
+use regex::Regex;
 
 /// Check rule structure for YARA best practices
 pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
@@ -24,34 +25,24 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 /// Check rule modifiers for YARA-X compatibility
 fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
     // Check for duplicate modifiers (not allowed in YARA-X)
-    let source = &rule.source;
+    let masked = mask_literals(&rule.source);
 
-    if source.contains("private private") {
-        issues.push(LintIssue {
-            rule_name: rule.name.clone(),
-            file_path: rule.source_file.display().to_string(),
-            line: rule.line_number,
-            severity: IssueSeverity::Error,
-            code: "YARA_X_DUPLICATE_MODIFIER".to_string(),
-            message: "YARA-X doesn't allow duplicate rule modifiers".to_string(),
-            suggested_fix: Some(source.replace("private private", "private")),
-        });
-    }
-
-    if source.contains("global global") {
-        issues.push(LintIssue {
-            rule_name: rule.name.clone(),
-            file_path: rule.source_file.display().to_string(),
-            line: rule.line_number,
-            severity: IssueSeverity::Error,
-            code: "YARA_X_DUPLICATE_MODIFIER".to_string(),
-            message: "YARA-X doesn't allow duplicate rule modifiers".to_string(),
-            suggested_fix: Some(source.replace("global global", "global")),
-        });
+    for modifier in ["private", "global"] {
+        if let Some(fixed_source) = remove_duplicate_modifiers(&rule.source, &masked, modifier) {
+            issues.push(LintIssue {
+                rule_name: rule.name.clone(),
+                file_path: rule.source_file.display().to_string(),
+                line: rule.line_number,
+                severity: IssueSeverity::Error,
+                code: "YARA_X_DUPLICATE_MODIFIER".to_string(),
+                message: "YARA-X doesn't allow duplicate rule modifiers".to_string(),
+                suggested_fix: Some(fixed_source),
+            });
+        }
     }
 
     // Check for negative array indices (not allowed in YARA-X)
-    if source.contains("[-") {
+    if masked.contains("[-") {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
@@ -86,6 +77,22 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
             }
         }
     }
+}
+
+/// Replace each run of a modifier with one, or return `None` if there is no run
+fn remove_duplicate_modifiers(source: &str, masked: &str, modifier: &str) -> Option<String> {
+    let run = Regex::new(&format!(r"\b{modifier}((?: {modifier})+)\b")).unwrap();
+    let duplicates: Vec<_> = run
+        .captures_iter(masked)
+        .filter_map(|cap| Some(cap.get(1)?.range()))
+        .collect();
+
+    let mut fixed_source = source.to_string();
+    for range in duplicates.iter().rev() {
+        fixed_source.replace_range(range.clone(), "");
+    }
+
+    (!duplicates.is_empty()).then_some(fixed_source)
 }
 
 /// Check for missing required sections
@@ -126,7 +133,8 @@ fn check_required_sections(rule: &Rule, issues: &mut Vec<LintIssue>) {
 
 /// Check for balanced structures (braces, parentheses)
 fn check_balanced_structure(rule: &Rule, issues: &mut Vec<LintIssue>) {
-    let source = &rule.source;
+    // Brackets in comments and literals do not count
+    let source = mask_literals(&rule.source);
 
     // Check for balanced braces
     let open_braces = source.chars().filter(|&c| c == '{').count();

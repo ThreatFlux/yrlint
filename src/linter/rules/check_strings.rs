@@ -12,6 +12,9 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     let unbounded_pattern = Regex::new(r"\.\*|\.\+|\{[0-9]+,\}").unwrap();
     let has_literal = Regex::new(r"[a-zA-Z0-9_]{4,}").unwrap();
 
+    // Comments, which a hex string can contain
+    let comment = Regex::new(r"//[^\n]*|(?s:/\*.*?\*/)").unwrap();
+
     // Check for too many strings
     if rule.strings.len() > config.max_strings_per_rule {
         issues.push(LintIssue {
@@ -167,7 +170,7 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 
         // Check for hex strings with too many wildcards
         if string.string_type == StringType::Hex {
-            let value = &string.value;
+            let value = comment.replace_all(&string.value, "");
 
             // Count wildcards (?) in hex pattern (simplified approach)
             let wildcard_count = value.chars().filter(|&c| c == '?').count();

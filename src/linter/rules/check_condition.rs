@@ -8,8 +8,8 @@ use std::path::Path;
 pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     let mut issues = Vec::new();
 
-    // Get the condition string
-    let condition = &rule.condition;
+    // Get the condition string, without its comments and literals
+    let condition = &mask_literals(&rule.condition);
 
     // Check for loops with large iteration ranges
     if config.warn_large_loops {
@@ -27,7 +27,7 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     }
 
     // Check for used modules and if they're allowed
-    check_allowed_modules(rule, config, &mut issues);
+    check_allowed_modules(rule, condition, config, &mut issues);
 
     issues
 }
@@ -115,7 +115,7 @@ fn check_condition_order(rule: &Rule, condition: &str, issues: &mut Vec<LintIssu
     let has_file_header_check = condition.contains("uint32(0)") || condition.contains("uint16(0)");
 
     // If we have a file header check but it's not at the beginning of the condition
-    if has_file_header_check && !condition.starts_with("uint") {
+    if has_file_header_check && !condition.trim_start().starts_with("uint") {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
@@ -184,7 +184,12 @@ fn check_rule_complexity(
 }
 
 /// Check for used modules and if they're allowed
-fn check_allowed_modules(rule: &Rule, config: &Config, issues: &mut Vec<LintIssue>) {
+fn check_allowed_modules(
+    rule: &Rule,
+    condition: &str,
+    config: &Config,
+    issues: &mut Vec<LintIssue>,
+) {
     for module in &rule.modules {
         if !config.allowed_modules.contains(module) {
             issues.push(LintIssue {
@@ -200,8 +205,6 @@ fn check_allowed_modules(rule: &Rule, config: &Config, issues: &mut Vec<LintIssu
     }
 
     // Check for unnecessary module usage (e.g., using pe module just for header check)
-    let condition = &rule.condition;
-
     if rule.modules.contains(&"pe".to_string()) && condition.contains("pe.is_pe") {
         // Suggest using uint16(0) instead of pe.is_pe
         issues.push(LintIssue {

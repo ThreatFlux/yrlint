@@ -313,3 +313,53 @@ rule comments_in_rule { // {
     assert_eq!(rules[0].strings.len(), 2);
     assert!(rules[0].condition.ends_with("pe.is_pe"));
 }
+
+#[test]
+fn test_parse_metadata_ignores_comments() {
+    let content = "rule x {\r\n    meta:\r\n        // author = \"old\"\r\n        /* date = \"old\"\r\n           desc = 1 */\r\n        description = \"é \\\" owner = 5\" // owner = \"no\"\r\n        name = /* \"old\" */ \"n // o\"\r\n        count = 5\r\n    condition:\r\n        true\r\n}\r\n";
+    let rules = parse_content(content, Path::new("test_file.yar")).unwrap();
+    let mut metadata: Vec<_> = rules[0].metadata.clone().into_iter().collect();
+    metadata.sort();
+
+    let expected = [
+        ("count", "5"),
+        ("description", "é \\\" owner = 5"),
+        ("name", "n // o"),
+    ];
+    assert_eq!(
+        metadata,
+        expected.map(|(key, value)| (key.to_string(), value.to_string()))
+    );
+}
+
+#[test]
+fn test_parse_reads_whole_string_values() {
+    let content = r#"
+import /* PE files */ "pe"
+rule x {
+    strings:
+        $text = "é \" // quoted" /* ascii */ nocase // wide
+        $hex = { 90 /* } */ 91 }
+        $regex = /a\/bcd/ // i
+    condition:
+        all of them
+}
+"#;
+    let rule = &parse_content(content, Path::new("test_file.yar")).unwrap()[0];
+
+    assert_eq!(rule.modules, ["pe"]);
+    let values: Vec<_> = rule.strings.iter().map(|s| s.value.as_str()).collect();
+    assert_eq!(values, [r#"é \" // quoted"#, " 90 /* } */ 91 ", r"a\/bcd"]);
+    let modifiers: Vec<_> = rule.strings.iter().map(|s| s.modifiers.concat()).collect();
+    assert_eq!(modifiers, ["nocase", "", ""]);
+}
+
+#[test]
+fn test_parse_line_number_and_source_start_at_the_rule() {
+    let content = "// é\n// comment\n\n  private rule first { condition: true }rule second { condition: true }\n\nrule third { condition: true }\n";
+    let rules = parse_content(content, Path::new("test_file.yar")).unwrap();
+
+    let lines: Vec<_> = rules.iter().map(|rule| rule.line_number).collect();
+    assert_eq!(lines, [4, 4, 6]);
+    assert!(rules[0].source.starts_with("private rule first {"));
+}

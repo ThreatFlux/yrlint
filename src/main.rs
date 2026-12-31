@@ -1,13 +1,8 @@
-mod cli;
-mod config;
-mod linter;
-mod output;
-mod parser;
-
 use anyhow::{Context, Result};
 use clap::Parser;
-use cli::Cli;
 use log::{debug, info};
+use yrlint::cli::Cli;
+use yrlint::{config, linter, output};
 
 fn main() -> Result<()> {
     // Initialize logger
