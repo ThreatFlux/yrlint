@@ -33,8 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `UNDEFINED_STRING` is an error, so a rule that has one now fails the run. A
   file with an `include` gets no `UNUSED_IMPORT`, because the included rules may
   use the module. The text output lists it under "File-level issues" with its line.
-- `--fix` edits a rule at its own position in the file. It used to edit the first
-  copy of the rule's text, which could be in a comment or in a string.
+- `--fix` edits a rule at its own position in the file. It used to replace
+  every copy of the rule's text in the file, also those in comments and strings.
 - Comments, commented-out rules and the contents of literals are no longer read
   as code, and `--fix` does not change them. A commented-out metadata field does
   not count as present, and brackets or keywords in comments and literals no

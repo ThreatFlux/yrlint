@@ -246,7 +246,14 @@ pub fn check_unused_imports(file_path: &Path, content: &str, rules: &[Rule]) -> 
             if !seen.insert(module.clone()) {
                 return false;
             }
-            let usage = Regex::new(&format!(r"\b{}\s*\.", regex::escape(module))).unwrap();
+            // The module name and a member. The name can follow a range (`..`), but not
+            // `$`, `#`, `@` or `!`, which make it a string, or the dot of another member.
+            // After the name, a second dot makes it the start of a range.
+            let usage = Regex::new(&format!(
+                r"(?:^|\w\s|\.\.|[^\w\s.$#@!])\s*{}\s*\.\s*[a-zA-Z_]",
+                regex::escape(module)
+            ))
+            .unwrap();
             !conditions.iter().any(|condition| usage.is_match(condition))
         })
         .map(|(module, line)| LintIssue {

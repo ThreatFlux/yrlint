@@ -375,6 +375,39 @@ fn test_unused_import() {
 }
 
 #[test]
+fn test_import_is_used_only_by_module_access() {
+    for (condition, used) in [
+        // The string $pe, its offset at the start of a range, count and length
+        ("$pe and $a in (@pe..filesize)", false),
+        ("$pe and $a in (@pe[1] .. filesize)", false),
+        ("$a and for any i in (#pe..10) : ( i > 2 )", false),
+        ("$a and for any i in (!pe..10) : ( i > 2 )", false),
+        // A field with the name of the module
+        ("$pe and $a and elf.pe.size > 1", false),
+        ("$a and $pe and pe.is_pe", true),
+        ("pe.is_pe and $pe and $a in (@pe..filesize)", true),
+        ("$pe and $a in (0..pe.size_of_image)", true),
+        ("$pe and $a in (0 .. pe.size_of_image)", true),
+        ("$pe and $a and not pe . is_pe", true),
+        ("$pe and $a and uint32(pe.entry_point) == 1", true),
+        (
+            "$pe and $a and 1<pe /* the module */ .\n number_of_sections",
+            true,
+        ),
+        (
+            "$pe and $a and for any s in pe.sections : ( s.raw_data_size > 1 )",
+            true,
+        ),
+    ] {
+        let strings = "        $pe = \"first\"\n        $a = \"second\"";
+        let content = format!("import \"pe\"\n{}", rule_with(strings, condition));
+        let (results, _) = lint_content(&content, false);
+        let unused = !messages(&results, "UNUSED_IMPORT").is_empty();
+        assert_eq!(unused, !used, "{condition}");
+    }
+}
+
+#[test]
 fn test_is_pe_advice_uses_a_two_byte_check() {
     let content =
         String::from("import \"pe\"\n") + &rule_with("        $a = \"text\"", "pe.is_pe and $a");
