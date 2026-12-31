@@ -56,6 +56,7 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         let (Some(lower), Some(upper)) = (evaluate(lower), evaluate(upper)) else {
             continue;
         };
+        let has_fixed_end = upper.constant().is_some();
         let Some(steps) = upper.steps_from(lower) else {
             continue;
         };
@@ -66,8 +67,12 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         } else {
             // Matches and bytes can make a range longer, but only the steps that it has in
             // every file count, unless its end is fixed
-            let counted = upper.constant().and(most).or(steps.lowest());
-            largest_range = largest_range.max(counted.unwrap_or(0));
+            let counted = if has_fixed_end {
+                most.unwrap_or(i64::MAX)
+            } else {
+                steps.lowest().unwrap_or(0)
+            };
+            largest_range = largest_range.max(counted);
         }
     }
 
@@ -92,7 +97,12 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
             code: "LARGE_LOOP_CONSTANT".to_string(),
             message: format!(
                 "Loop goes over a large range: {} (max recommended: {})",
-                largest_range, config.loop_max_size
+                if largest_range == i64::MAX {
+                    "no limit".to_string()
+                } else {
+                    largest_range.to_string()
+                },
+                config.loop_max_size
             ),
             suggested_fix: None, // No automatic fix, need more context
         });

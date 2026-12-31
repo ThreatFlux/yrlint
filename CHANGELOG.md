@@ -50,7 +50,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   distance between the ends of the range: `(filesize-16..filesize)` is short,
   `(0..filesize % 65536)` is not. For a range that ends in matches or bytes and does
   not use `filesize`, such as `(0..#a)`, only the distance that it has in every file
-  counts, so a range without a warning can still be a long one.
+  counts, so a range without a warning can still be a long one. With a fixed end, a
+  start that can be below 0 counts from its lowest value: `(int8(0)..1000)` is long.
 - `MISSING_CONDITION` is also reported for a condition that has only comments.
 - `YARA_X_NEGATIVE_INDEX` works out the whole index: `@a[1 - 2]` is negative,
   `@a[-1 + 2]` is not, and `@a[3 - filesize]` depends on the file.

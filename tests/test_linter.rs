@@ -407,6 +407,22 @@ fn test_import_does_not_need_a_space() {
 }
 
 #[test]
+fn test_large_loop_messages() {
+    for (range, steps) in [
+        ("0..5000", "5000"),
+        ("int8(0)..1024", "1152"),
+        ("#a - @a..1024", "no limit"),
+    ] {
+        let condition = format!("$a and for any i in ({range}) : ( i > 0 )");
+        let (results, _) = lint_content(&rule_with("$a = \"text\"", &condition), false);
+        assert_eq!(
+            results.issues[0].message,
+            format!("Loop goes over a large range: {steps} (max recommended: 1024)")
+        );
+    }
+}
+
+#[test]
 fn test_loop_ranges() {
     for (condition, code) in [
         (
@@ -625,12 +641,15 @@ fn test_loop_ranges() {
             "$a and for any i in (0..(filesize % 16) + (#a - @a) \\ 0x4000000000000000) : ( i > 0 )",
             None,
         ),
-        // The start of a range that can be any number counts as 0 or more
+        // Nothing in the text tells that the start is not far below 0
         (
             "$a and for any i in (1..#a) : ( for any j in (((i - #a) >> 1) \\ 2..100) : ( j > 0 ) )",
-            None,
+            Some("LARGE_LOOP_CONSTANT"),
         ),
-        ("$a and for any i in (1..#a) : ( for any j in ((i - #a) >> 1..100) : ( j > 0 ) )", None),
+        (
+            "$a and for any i in (1..#a) : ( for any j in ((i - #a) >> 1..100) : ( j > 0 ) )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
         // The start is from 4998 to 5001, or from 2952 to 7047
         ("$a and for any i in (5000 + ((#a - @a) >> 62)..5010) : ( i > 0 )", None),
         ("$a and for any i in (5000 + (#a - @a) \\ 0x4000000000000000..5010) : ( i > 0 )", None),
@@ -653,9 +672,45 @@ fn test_loop_ranges() {
             "$a and for any i in (((#a - @a) >> 52)..10) : ( i > 0 )",
             Some("LARGE_LOOP_CONSTANT"),
         ),
-        // These limits are far beyond the size of a file, so the start counts as 0 or more
-        ("$a and for any i in (((#a - @a) >> 16)..1024) : ( i > 0 )", None),
-        ("$a and for any i in ((#a - @a) \\ 1000..1024) : ( i > 0 )", None),
+        // The start can be far below 0, or nothing limits how far
+        (
+            "$a and for any i in (((#a - @a) >> 16)..1024) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in ((#a - @a) \\ 1000..1024) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (#a - @a..1024) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        // Numbers with a sign
+        (
+            "$a and for any i in (int8(0)..1024) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (int8(0)..896) : ( i > 0 )", None),
+        (
+            "$a and for any i in (int8(0)..897) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (int16be(0)..10) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (int32(0)..10) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (0..int8(0)) : ( i > 0 )", None),
+        // Names count as 0 or more
+        ("$a and for any i in (elf.entry_point..1024) : ( i > 0 )", None),
+        (
+            "$a and for any i in (elf.entry_point - 1..1024) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (1..#a) : ( for any j in (i \\ 2..1024) : ( j > 0 ) )", None),
         // The start is less than 0 in every file
         (
             "$a and for any i in (((#a - @a) >> 62) - 5000..10) : ( i > 0 )",

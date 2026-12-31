@@ -9,10 +9,6 @@ use std::sync::LazyLock;
 /// How deep brackets and signs may be nested, so that no input uses up the stack
 const MAX_DEPTH: usize = 50;
 
-/// No file is this large. A limit that is farther away tells nothing, as those of any
-/// number of 64 bits after a short shift or a small division.
-const MAX_FILESIZE: i64 = 1 << 40;
-
 /// A number, or a name: a built-in, a loop variable, a string or a module member
 static OPERAND: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:[0-9]\w*|[$#@!]\w*|[A-Za-z_]\w*(?:\s*\.\s*[A-Za-z_]\w*)*)").unwrap()
@@ -104,15 +100,6 @@ impl Value {
         (low, high)
     }
 
-    /// Whether the text does not tell if it can be less than 0
-    fn can_have_any_sign(&self) -> bool {
-        match self.limits() {
-            (None, None) => true,
-            (Some(low), high) => low < -MAX_FILESIZE && high.is_none_or(|high| high >= 0),
-            _ => false,
-        }
-    }
-
     pub fn uses_filesize(&self) -> bool {
         self.terms.values().any(|term| term.uses_filesize)
     }
@@ -149,20 +136,8 @@ impl Value {
     }
 
     /// The number of steps from the value `lower` to this one
-    pub fn steps_from(&self, lower: Self) -> Option<Self> {
-        let is_offset = lower.can_have_any_sign() && !lower.uses_filesize();
-        let steps = self.clone().plus(lower.times(-1)?)?;
-        if is_offset {
-            // Files have no negative offsets, so such a start is 0 or more
-            let highest = [steps.highest(), self.highest()].into_iter().flatten();
-            return Some(Self::unknown(
-                key_of(&steps),
-                steps.lowest(),
-                highest.min(),
-                self.uses_filesize(),
-            ));
-        }
-        Some(steps)
+    pub fn steps_from(self, lower: Self) -> Option<Self> {
+        self.plus(lower.times(-1)?)
     }
 }
 
@@ -520,7 +495,7 @@ impl<'a> Parser<'a> {
     /// The number of offsets in a range, if it is limited
     fn most_matches(&self, range: &str) -> Option<i64> {
         let (lower, upper) = range_bounds(range)?;
-        let steps = self.nested(upper)?.plus(self.nested(lower)?.times(-1)?)?;
+        let steps = self.nested(upper)?.steps_from(self.nested(lower)?)?;
         Some(steps.highest()?.checked_add(1)?.max(0))
     }
 
@@ -563,7 +538,9 @@ impl<'a> Parser<'a> {
             return Some(Value::unknown(key_of(token), Some(0), None, true));
         }
 
-        let low = token.starts_with(['#', '@', '!']).then_some(0);
+        // Counts, offsets and lengths are 0 or more. So is a name, as far as the text tells:
+        // most are loop variables or offsets and sizes that a module gives.
+        let low = Some(0);
         let mut limits = (low, None, false);
         // The arguments of a call, the index of an item and the members of the result
         loop {
@@ -595,6 +572,14 @@ impl<'a> Parser<'a> {
             "uint8" => return Some((Some(0), Some(0xFF), false)),
             "uint16" | "uint16be" => return Some((Some(0), Some(0xFFFF), false)),
             "uint32" | "uint32be" => return Some((Some(0), Some(0xFFFF_FFFF), false)),
+            "int8" => return Some((Some(i8::MIN.into()), Some(i8::MAX.into()), false)),
+            "int16" | "int16be" => {
+                return Some((Some(i16::MIN.into()), Some(i16::MAX.into()), false));
+            }
+            "int32" | "int32be" => {
+                return Some((Some(i32::MIN.into()), Some(i32::MAX.into()), false));
+            }
+            "string.to_int" => return Some((None, None, false)),
             _ => {}
         }
         let (first, second) = split_top_level(arguments, |rest| rest.starts_with(','))?;
@@ -714,7 +699,12 @@ mod tests {
             ("!a[ i + 1 ] - 3", Some(-3), None, false),
             ("uint8(filesize - 4)", Some(0), Some(255), false),
             ("uint16be(0) * 2", Some(0), Some(131070), false),
-            ("i", None, None, false),
+            ("i", Some(0), None, false),
+            ("i >> 1", Some(0), Some(i64::MAX >> 1), false),
+            ("int8(0)", Some(-128), Some(127), false),
+            ("int16be(0)", Some(-32768), Some(32767), false),
+            ("int32(0) >> 31", Some(-1), Some(0), false),
+            ("string.to_int(\"  \")", None, None, false),
             ("#a * uint16(0)", None, None, false),
             ("#a * #a", None, None, false),
             ("10 % #a", Some(0), Some(10), false),
@@ -762,9 +752,9 @@ mod tests {
                 None,
                 false,
             ),
-            ("elf.filesize", None, None, false),
-            ("pe.sections[0].raw_data_size", None, None, false),
-            ("math.abs(-1)", None, None, false),
+            ("elf.filesize", Some(0), None, false),
+            ("pe.sections[0].raw_data_size", Some(0), None, false),
+            ("math.abs(-1)", Some(0), None, false),
         ] {
             let value = evaluate(text).unwrap();
             assert_eq!(value.constant(), None, "{text}");
