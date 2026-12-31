@@ -84,6 +84,16 @@ impl Value {
         self.terms.values().any(|term| term.uses_filesize)
     }
 
+    /// The largest number without its sign that it can have in a file of up to 4 TB
+    fn largest_size(&self) -> Option<i64> {
+        let size = |limit: Option<i64>| limit.map_or(Some(1 << 42), i64::checked_abs);
+        let number = self.number.checked_abs()?;
+        self.terms.values().try_fold(number, |sum, term| {
+            let largest = size(term.low)?.max(size(term.high)?);
+            sum.checked_add(largest.checked_mul(term.factor.checked_abs()?)?)
+        })
+    }
+
     fn times(mut self, factor: i64) -> Option<Self> {
         if factor == 0 {
             return Some(Self::number(0));
@@ -179,6 +189,11 @@ fn product_limits(left: &Value, right: &Value) -> Limits {
     let Some(((a, _, minus_a), (b, _, minus_b))) = size_limits(left).zip(size_limits(right)) else {
         return (None, None);
     };
+    // A product of more than 64 bits can have any sign
+    let largest = left.largest_size().zip(right.largest_size());
+    if largest.and_then(|(a, b)| a.checked_mul(b)).is_none() {
+        return (None, None);
+    }
     with_sign((a.checked_mul(b).or(Some(0)), None), minus_a != minus_b)
 }
 
@@ -683,7 +698,8 @@ mod tests {
             ("uint8(filesize - 4)", Some(0), Some(255), false),
             ("uint16be(0) * 2", Some(0), Some(131070), false),
             ("i", None, None, false),
-            ("#a * #a", Some(0), None, false),
+            ("#a * uint16(0)", Some(0), None, false),
+            ("#a * #a", None, None, false),
             ("10 % #a", Some(0), Some(10), false),
             ("(filesize % 16) % 65536", Some(0), Some(15), true),
             ("65536 % (filesize % 16)", Some(0), Some(14), true),
