@@ -1225,8 +1225,10 @@ fn test_spaces_do_not_hide_checks() {
         // These can have more than 64 bits, which changes their sign
         "(filesize + 1) * (filesize + 1)",
         "(filesize + 1) * (uint8(0) + 1)",
-        "math.max(uint32(0) << 32, 1) * (uint8(4) + 1) >> 62",
-        "(filesize + 1) * (filesize + (1 << 62)) >> 62",
+        "math.max(uint32(0) << 32, 1) * (uint8(4) + 1)",
+        "(uint32(0) + 1) * 8589934592",
+        "(uint32(0) + 1) * 4294967296 + (uint32(4) + 1) * 4294967296",
+        "(filesize + 1) * (filesize + (1 << 62))",
         "(filesize + (1 << 62)) * (uint8(0) + 1)",
         "(filesize * 1073741824 + 1) * (uint16(0) + 1)",
         "-2 >> uint8(0)",

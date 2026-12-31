@@ -66,18 +66,38 @@ impl Value {
 
     /// The lowest value that it can have in any file
     pub fn lowest(&self) -> Option<i64> {
-        self.limit(|term| if term.factor < 0 { term.high } else { term.low })
+        self.limits().0
     }
 
     /// The highest value that it can have in any file
     pub fn highest(&self) -> Option<i64> {
-        self.limit(|term| if term.factor < 0 { term.low } else { term.high })
+        self.limits().1
     }
 
-    fn limit(&self, of_term: impl Fn(&Term) -> Option<i64>) -> Option<i64> {
-        self.terms.values().try_fold(self.number, |sum, term| {
-            sum.checked_add(of_term(term)?.checked_mul(term.factor)?)
-        })
+    fn limits(&self) -> Limits {
+        let (mut low, mut high) = (Some(self.number), Some(self.number));
+        for term in self.terms.values() {
+            let limits = (term.low, term.high);
+            let (term_low, term_high) = if term.factor < 0 {
+                (limits.1, limits.0)
+            } else {
+                limits
+            };
+            for (sum, limit) in [(&mut low, term_low), (&mut high, term_high)] {
+                let Some((so_far, limit)) = sum.zip(limit) else {
+                    *sum = None;
+                    continue;
+                };
+                *sum = limit
+                    .checked_mul(term.factor)
+                    .and_then(|limit| limit.checked_add(so_far));
+                if sum.is_none() {
+                    // More than 64 bits can have any sign
+                    return (None, None);
+                }
+            }
+        }
+        (low, high)
     }
 
     pub fn uses_filesize(&self) -> bool {
