@@ -65,6 +65,9 @@ pub struct Config {
     /// for `(5000..5010)`, which is 11 iterations. For a range that depends on `filesize`
     /// but has a limit, an estimate of the largest distance counts, which can be too high.
     /// A range that grows with the file, such as `(0..filesize)`, is always flagged.
+    /// A range whose end depends on matches or bytes, such as `(0..#a)` or
+    /// `(0..uint32(0))`, is flagged only if it is too large in every file, so it can be
+    /// larger than this without a warning.
     #[serde(default = "default_loop_max_size", deserialize_with = "lenient::usize")]
     pub loop_max_size: usize,
 

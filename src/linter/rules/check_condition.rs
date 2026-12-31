@@ -63,8 +63,11 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         if steps.uses_filesize() && steps.constant().is_none() {
             // Without a limit, the number of steps grows with the file
             over_filesize |= most.is_none_or(is_large);
-        } else if steps.constant().or(upper.constant()).is_some() {
-            largest_range = largest_range.max(most.unwrap_or(0));
+        } else {
+            // Matches and bytes can make a range longer, but only the steps that it has in
+            // every file count, unless its end is fixed
+            let counted = upper.constant().and(most).or(steps.lowest());
+            largest_range = largest_range.max(counted.unwrap_or(0));
         }
     }
 

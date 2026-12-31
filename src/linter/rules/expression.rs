@@ -165,7 +165,10 @@ fn size_limits(value: &Value) -> Option<(i64, Option<i64>, bool)> {
 
 fn with_sign((low, high): Limits, negative: bool) -> Limits {
     if negative {
-        (high.map(|high| -high), low.map(|low| -low))
+        (
+            high.and_then(i64::checked_neg),
+            low.and_then(i64::checked_neg),
+        )
     } else {
         (low, high)
     }
@@ -232,8 +235,17 @@ fn bitwise_limits(operator: &str, left: &Value, right: &Value) -> Limits {
     }
 }
 
+/// Whether no limit of the value gets too large to shift it by so many bits
+fn keeps_all_bits(value: &Value, bits: i64) -> bool {
+    let mut limits = [value.lowest(), value.highest()].into_iter().flatten();
+    limits.all(|limit| limit.checked_mul(1 << bits).is_some())
+}
+
 /// The value of an operation. `None` means that it has none, as after a division by 0.
 fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
+    if let ("<<" | ">>", Some(64..)) = (operator, right.constant()) {
+        return Some(Value::number(0));
+    }
     if let (Some(a), Some(b)) = (left.constant(), right.constant()) {
         let number = match operator {
             "|" => a | b,
@@ -255,7 +267,9 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         ("*", Some(factor), _) => return right.times(factor),
         ("*", _, Some(factor)) => return left.times(factor),
         // A longer shift can drop bits of a file size
-        ("<<", _, Some(bits @ 0..32)) => return left.times(1 << bits),
+        ("<<", _, Some(bits @ 0..32)) if keeps_all_bits(&left, bits) => {
+            return left.times(1 << bits);
+        }
         ("|" | "^" | ">>", _, Some(0)) | ("\\", _, Some(1)) => return Some(left),
         ("|" | "^", Some(0), _) => return Some(right),
         ("|" | "&", ..) if left == right => return Some(left),
@@ -578,6 +592,7 @@ mod tests {
             ("6 | 1 ^ 3 & 2", 7),
             ("17 \\ 5 % 2", 1),
             ("~0 & 0xfF", 255),
+            ("(1 << 64) + (-1 >> 64) + (#a >> 100)", 0),
             ("0o17", 15),
             ("2KB + 1MB", 2048 + 1048576),
             ("math . max(3, math.min(4, 5))", 4),

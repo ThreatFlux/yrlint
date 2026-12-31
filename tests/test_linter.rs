@@ -539,10 +539,26 @@ fn test_loop_ranges() {
         ),
         ("$a and for any i in (0..#a in (0..15)) : ( i > 0 )", None),
         ("$a and for any i in (0..#a in (0..filesize)) : ( i > 0 )", None),
+        // The smallest number of steps is already large
         (
             "$a and for any i in (0..5000 + (#a in (0..15))) : ( i > 0 )",
-            None,
+            Some("LARGE_LOOP_CONSTANT"),
         ),
+        (
+            "$a and for any i in (0..uint16(6) + 1025) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (0..uint16(6) + 1024) : ( i > 0 )", None),
+        // A shift by 64 or more gives 0
+        (
+            "$a and for any i in (0..filesize + (1 >> 64)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize + (#a << 64)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        ("$a and for any i in (0..(filesize >> 64) + 16) : ( i > 0 )", None),
         (
             "$a and for any i in (filesize - (#a in (0..15))..filesize) : ( i > 0 )",
             None,
@@ -572,7 +588,12 @@ fn test_loop_ranges() {
             "$a and for any i in (1..3) : ( for any j in (i..5000) : ( j > 0 ) )",
             Some("LARGE_LOOP_CONSTANT"),
         ),
-        ("$a and for any i in (0..#a + 5000) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..#a + 5000) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (0..#a) : ( i > 0 )", None),
+        ("$a and for any i in (0..uint32(4)) : ( i > 0 )", None),
         // Bounds that are expressions
         (
             "$a and for any i in (0..2 * 1KB) : ( i > 0 )",
@@ -1071,6 +1092,7 @@ fn test_spaces_do_not_hide_checks() {
         "(uint8(0) + 2) \\ (-1 - (uint8(1) & 1))",
         "(filesize + 1) * (-1 - uint8(0))",
         "-2 >> (uint8(0) & 3)",
+        "-1 + (-5 >> 64)",
         "(#a in (0..15)) - 17",
     ] {
         assert!(
@@ -1089,11 +1111,24 @@ fn test_spaces_do_not_hide_checks() {
         "(uint8(0) + 2) \\ (-1 - (uint8(1) & 3))",
         "filesize * (-1 - uint8(0))",
         "-2 >> uint8(0)",
+        "(1 << 63) * (-1 - uint8(0))",
         "16 - (#a in (0..15))",
     ] {
         assert!(
             !negative_index(&format!("$a and @a[-({can_be_zero})] > 0")),
             "{can_be_zero}"
+        );
+    }
+    // The lowest number has no positive counterpart
+    for positive in [
+        "((1 << 63) + uint8(0)) \\ -1",
+        "((1 << 63) + uint8(0)) \\ (-1 - uint8(0))",
+        "((1 << 63) + uint8(0)) * -1",
+        "((1 << 63) + uint8(0)) << 1",
+    ] {
+        assert!(
+            !negative_index(&format!("$a and @a[{positive}] > 0")),
+            "{positive}"
         );
     }
     // Many nested or unfinished indexes take no longer than the same text without them
