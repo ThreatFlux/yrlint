@@ -22,14 +22,16 @@ compile them, so use it alongside the YARA or YARA-X compiler, not instead of it
 
 ## Features
 
-- Checks rule structure: missing conditions and unbalanced braces or parentheses
+- Checks rule structure: missing conditions, undefined strings and unbalanced braces or parentheses
 - Checks rule metadata for completeness
 - Enforces naming conventions and best practices
+- Finds unused strings and unused module imports
 - Identifies potential performance issues in strings and conditions
 - Flags some constructs that YARA-X rejects (optional)
 - Configurable via YAML
 - Multiple output formats (text, JSON, GitHub Actions)
-- Automatic fixing of missing metadata fields and duplicate rule modifiers
+- Automatic fixing of missing or misnamed metadata fields, unused strings and
+  duplicate rule modifiers
 
 ## Installation
 
@@ -129,11 +131,19 @@ YRLint stops before it checks or fixes anything.
 
 ### Automatic fixes
 
-`--fix` rewrites the rule files in place. It adds missing required metadata
-fields with an empty value for you to fill in and, when `enforce_yara_x` is on,
-removes duplicate `private` or `global` modifiers. Each run applies one fix per
-rule, so run it again until nothing changes, and review the result before you
-commit it.
+`--fix` rewrites the rule files in place. It:
+
+- renames the metadata fields `desc`, `author_name` and `created` to
+  `description`, `author` and `date`, if the rule does not have those yet
+- adds other missing required metadata fields with an empty value for you to
+  fill in
+- renames an unused string `$name` to `$_name`, which tells YARA and YRLint that
+  it is unused on purpose. It leaves the string alone if `$_name` is taken or if
+  a set in the condition, such as `$_*`, would include it
+- removes duplicate `private` or `global` modifiers when `enforce_yara_x` is on
+
+Each run applies one fix per rule, so run it again until it reports no fixed
+issues, and review the result before you commit it.
 
 ## Configuration
 
@@ -190,6 +200,7 @@ YRLint checks for a wide range of issues, including:
 ### Structural Issues
 
 - Missing condition section
+- Strings that the condition uses but the rule does not define
 - Unbalanced structures (braces, parentheses)
 - With `enforce_yara_x`: duplicate rule modifiers, negative array indices, and
   `base64` on strings shorter than 3 bytes
@@ -209,8 +220,8 @@ YRLint checks for a wide range of issues, including:
 ### String Issues
 
 - Too many strings in a rule
-- Unused strings. Sets such as `them` and `$a*` are not resolved, so strings that a
-  condition uses only through a set are reported too
+- Strings that the condition does not use, either by name or through a set such as
+  `them` or `$a*`. Strings whose name starts with `$_` are not reported
 - Short strings that may match too frequently
 - Strings of one repeated character
 - Inefficient regex patterns
@@ -222,6 +233,7 @@ YRLint checks for a wide range of issues, including:
 - Inefficient condition ordering
 - Overly complex conditions
 - Use of disallowed modules
+- Modules that a file imports but none of its rules use
 - Use of `pe.is_pe` where a file header check is enough
 
 ## Exit Codes

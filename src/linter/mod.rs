@@ -137,7 +137,17 @@ pub fn lint_files<P: AsRef<Path>>(files: &[P], config: &Config, fix: bool) -> Re
         results.rules_count += rules.len();
 
         // Lint each rule in the file
-        let file_issues = lint_rules(&rules, config);
+        let mut file_issues = lint_rules(&rules, config);
+
+        // Check for modules that no rule in the file uses
+        if rules.iter().any(|rule| !rule.modules.is_empty()) {
+            let content = fs::read_to_string(file_path).with_context(|| {
+                format!("Failed to read YARA rule file: {}", file_path.display())
+            })?;
+            file_issues.append(&mut check_condition::check_unused_imports(
+                file_path, &content, &rules,
+            ));
+        }
 
         // Add issues to results
         for issue in &file_issues {
@@ -229,9 +239,12 @@ fn apply_fixes<P: AsRef<Path>>(
         if let Some(fix) = &issue.suggested_fix {
             // This is a very naive approach - just a placeholder
             // Real implementation would do more careful text manipulation or AST-based changes
-            let rule = rules.iter().find(|r| r.name == issue.rule_name).unwrap();
-            if modified_content.contains(&rule.source) {
-                modified_content = modified_content.replace(&rule.source, fix);
+            let rule = rules
+                .iter()
+                .find(|r| r.name == issue.rule_name && r.line_number == issue.line)
+                .unwrap();
+            if *fix != rule.source && modified_content.contains(&rule.source) {
+                modified_content = modified_content.replacen(&rule.source, fix, 1);
                 results.increment_fixed();
             }
         }

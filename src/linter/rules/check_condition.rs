@@ -1,7 +1,8 @@
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
-use crate::parser::Rule;
+use crate::parser::{find_imports, mask_literals, Rule};
 use regex::Regex;
+use std::path::Path;
 
 /// Check rule condition for performance and correctness
 pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
@@ -27,9 +28,6 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 
     // Check for used modules and if they're allowed
     check_allowed_modules(rule, config, &mut issues);
-
-    // Check for files that don't use their imports
-    check_unused_imports(rule, &mut issues);
 
     issues
 }
@@ -220,21 +218,27 @@ fn check_allowed_modules(rule: &Rule, config: &Config, issues: &mut Vec<LintIssu
     }
 }
 
-/// Check for rules that don't use their imports
-fn check_unused_imports(rule: &Rule, issues: &mut Vec<LintIssue>) {
-    // This is a simplified placeholder - in a real implementation, we would need to
-    // analyze the AST to accurately detect imported modules that aren't used
+/// Check for modules that a file imports but none of its rules use
+pub fn check_unused_imports(file_path: &Path, content: &str, rules: &[Rule]) -> Vec<LintIssue> {
+    let conditions: Vec<_> = rules
+        .iter()
+        .map(|rule| mask_literals(&rule.condition))
+        .collect();
 
-    // Example check: if the rule has an 'import pe' but doesn't use 'pe.' in the condition
-    if rule.source.contains("import pe") && !rule.condition.contains("pe.") {
-        issues.push(LintIssue {
-            rule_name: rule.name.clone(),
-            file_path: rule.source_file.display().to_string(),
-            line: rule.line_number,
+    find_imports(content, &mask_literals(content))
+        .into_iter()
+        .filter(|(module, _)| {
+            let usage = Regex::new(&format!(r"\b{}\s*\.", regex::escape(module))).unwrap();
+            !conditions.iter().any(|condition| usage.is_match(condition))
+        })
+        .map(|(module, line)| LintIssue {
+            rule_name: String::new(),
+            file_path: file_path.display().to_string(),
+            line,
             severity: IssueSeverity::Warning,
             code: "UNUSED_IMPORT".to_string(),
-            message: "Rule imports 'pe' module but doesn't use it in the condition".to_string(),
+            message: format!("File imports the '{}' module but no rule uses it", module),
             suggested_fix: None, // Would need to remove the import
-        });
-    }
+        })
+        .collect()
 }

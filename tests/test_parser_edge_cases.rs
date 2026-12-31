@@ -284,3 +284,32 @@ rule unterminated_rule {
 
     assert!(error.to_string().contains("unterminated_rule"));
 }
+
+#[test]
+fn test_parse_ignores_commented_out_code() {
+    let content = r#"
+// import "elf"
+/*
+rule commented_out { condition: true }
+*/
+import "pe"
+
+rule comments_in_rule { // {
+    strings:
+        $hex = { 90 /* } */ 91 }
+        $text = /* $old = "x" */ "text"
+        // $old = "old"
+    condition:
+        all of them and "a" matches /"}/ and pe.is_pe
+}
+"#;
+
+    let rules = parse_content(content, Path::new("test_file.yar")).unwrap();
+
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].name, "comments_in_rule");
+    assert_eq!(rules[0].modules, ["pe"]);
+    assert_eq!(rules[0].string_refs, ["$hex", "$text"]);
+    assert_eq!(rules[0].strings.len(), 2);
+    assert!(rules[0].condition.ends_with("pe.is_pe"));
+}

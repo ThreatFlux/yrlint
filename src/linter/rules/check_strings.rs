@@ -1,6 +1,8 @@
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
-use crate::parser::{Rule, StringType};
+use crate::parser::{
+    find_section, find_string_references, mask_literals, reference_covers, Rule, StringType,
+};
 use regex::Regex;
 
 /// Check rule strings for performance and best practices
@@ -41,7 +43,7 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
                         "String '{}' is defined but not used in the condition",
                         string.identifier
                     ),
-                    suggested_fix: Some(make_string_private(rule, &string.identifier)),
+                    suggested_fix: make_string_private(rule, &string.identifier),
                 });
             }
         }
@@ -209,9 +211,26 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 }
 
 /// Generate a fix to make an unused string private by adding an underscore prefix
-fn make_string_private(rule: &Rule, string_id: &str) -> String {
-    let rule_source = rule.source.clone();
+///
+/// Returns `None` if the new name is taken or if a set in the condition covers it.
+fn make_string_private(rule: &Rule, string_id: &str) -> Option<String> {
+    let private_id = format!("$_{}", string_id.strip_prefix('$')?);
+    let masked = mask_literals(&rule.source);
 
-    // This is a simplified approach, a real implementation would need to be more careful
-    rule_source.replace(&format!("${}", string_id), &format!("$_{}", string_id))
+    let condition = find_section(&masked, "condition").map_or("", |section| &masked[section]);
+    if rule.strings.iter().any(|s| s.identifier == private_id)
+        || find_string_references(condition)
+            .iter()
+            .any(|reference| reference_covers(reference, &private_id))
+    {
+        return None;
+    }
+
+    let strings = find_section(&masked, "strings")?;
+    let definition = Regex::new(&format!(r"{}\s*=", regex::escape(string_id))).unwrap();
+    let start = strings.start + definition.find(&masked[strings])?.start();
+
+    let mut source = rule.source.clone();
+    source.replace_range(start..start + string_id.len(), &private_id);
+    Some(source)
 }

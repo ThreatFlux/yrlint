@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   dependency with the maintained pure-Rust `serde-saphyr` YAML parser.
 
 ### Fixed
+- `--fix` makes an unused string private, renames `desc`, `author_name` and
+  `created`, and puts an added metadata field on its own line. The number of fixed
+  issues counts only changes that were made, and a fix for one of two rules with
+  the same name no longer overwrites the other.
+- `UNUSED_STRING` resolves `them` and sets such as `$a*`, so it no longer reports
+  strings that are used.
+- `UNDEFINED_STRING` and `UNUSED_IMPORT` are reported. They never were before.
+  `UNDEFINED_STRING` is an error, so a rule that has one now fails the run.
+- Comments, commented-out rules and the contents of literals are no longer read
+  as code.
 - A path that does not exist is an error with exit code 1. YRLint used to report
   "No issues found!".
 - `release.yml` ends the Windows archive's `.sha256` line with LF, like the
