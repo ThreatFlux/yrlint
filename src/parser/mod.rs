@@ -278,7 +278,9 @@ pub(crate) fn parse_with_ranges(
     let mut rules = Vec::new();
     let mut ranges = Vec::new();
 
-    let rule_regex = r"(?m)^(?:(?:\s*(?:global|private)\s+)*?)rule\s+([a-zA-Z0-9_]+)(?:\s*:\s*([a-zA-Z0-9_\s]+))?\s*\{";
+    // A rule can start anywhere on a line, for example after a comment or another rule
+    let rule_regex =
+        r"(?:\b(?:global|private)\s+)*\brule\s+([a-zA-Z0-9_]+)(?:\s*:\s*([a-zA-Z0-9_\s]+))?\s*\{";
     let rule_pattern = match Regex::new(rule_regex) {
         Ok(re) => re,
         Err(e) => return Err(ParseError::ParseError(format!("Invalid rule regex: {}", e)).into()),
@@ -308,9 +310,7 @@ pub(crate) fn parse_with_ranges(
 
         let name = cap.get(1).map_or("", |m| m.as_str()).to_string();
 
-        // The match can begin with blank lines and comments, which are not the rule
-        let header = full_match.as_str().trim_start();
-        let start = offset + full_match.end() - header.len();
+        let start = offset + full_match.start();
         let open_brace = offset + full_match.end() - 1;
         let mut index = open_brace + 1;
         let mut depth = 1;

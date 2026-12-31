@@ -363,3 +363,27 @@ fn test_parse_line_number_and_source_start_at_the_rule() {
     assert_eq!(lines, [4, 4, 6]);
     assert!(rules[0].source.starts_with("private rule first {"));
 }
+
+#[test]
+fn test_rules_can_start_anywhere_on_a_line() {
+    let rules = [
+        "rule first_rule { condition: true }",
+        "rule second_rule { condition: pe.is_pe }",
+        "private rule third_rule : tag { condition: true }",
+        "global private rule fourth_rule { condition: true }",
+        "rule fifth_rule { condition: true }",
+    ];
+    let content = format!(
+        "\u{feff}{}\n/* note */ {}\n    {}\n\t{} {}\n",
+        rules[0], rules[1], rules[2], rules[3], rules[4]
+    );
+
+    let parsed = parse_content(&content, Path::new("test_file.yar")).unwrap();
+    let sources: Vec<_> = parsed.iter().map(|rule| rule.source.as_str()).collect();
+    assert_eq!(sources, rules);
+    let lines: Vec<_> = parsed.iter().map(|rule| rule.line_number).collect();
+    assert_eq!(lines, [1, 2, 3, 4, 4]);
+    assert_eq!(parsed[2].modifiers, ["private"]);
+    assert_eq!(parsed[3].modifiers, ["global", "private"]);
+    assert_eq!(parsed[2].tags, ["tag"]);
+}

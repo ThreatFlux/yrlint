@@ -515,3 +515,22 @@ fn test_checks_ignore_comments_and_literals() {
     let (codes, _, _) = lint_yara_x(&format!("import \"pe\"\n{content}"));
     assert_eq!(codes, ["UNUSED_IMPORT"]);
 }
+
+#[test]
+fn test_rules_after_a_comment_or_indentation_are_linted_and_fixed() {
+    for prefix in ["/* note */ ", "    ", "rule other { condition: true } "] {
+        let content = format!(
+            "import \"pe\"\nrule first {{ condition: true }}\n{prefix}private private rule second {{ condition: pe.is_pe }}\n"
+        );
+        let (codes, fixed_count, fixed) = lint_yara_x(&content);
+        assert!(!codes.contains(&"UNUSED_IMPORT".to_string()), "{codes:?}");
+        assert!(
+            codes.contains(&"YARA_X_DUPLICATE_MODIFIER".to_string()),
+            "{codes:?}"
+        );
+        // The rules without metadata get a field too.
+        assert_eq!(fixed_count, prefix.matches("rule").count() + 2);
+        assert!(fixed.contains(" private rule second {") && !fixed.contains("private private"));
+        assert!(fixed.contains(prefix) || prefix.contains("rule"), "{fixed}");
+    }
+}
