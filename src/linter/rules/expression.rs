@@ -145,15 +145,17 @@ impl Value {
 
     /// The number of steps from the value `lower` to this one
     pub fn steps_from(&self, lower: Self) -> Option<Self> {
-        let nothing_known = lower.is_any() && !lower.uses_filesize();
+        let is_negative = lower.highest().is_some_and(|high| high < 0);
+        let nothing_known = lower.is_any() && !is_negative && !lower.uses_filesize();
         let steps = self.clone().plus(lower.times(-1)?)?;
         if nothing_known && (steps.highest().is_none() || steps.is_any()) {
-            // Files have no negative offsets, so such a start is 0 or more
-            let key = key_of(&steps);
+            // Files have no negative offsets, so such a start is 0 or more. That can be less
+            // than what limits it.
+            let highest = [steps.highest(), self.highest()].into_iter().flatten();
             return Some(Self::unknown(
-                key,
-                None,
-                self.highest(),
+                key_of(&steps),
+                steps.lowest(),
+                highest.min(),
                 self.uses_filesize(),
             ));
         }

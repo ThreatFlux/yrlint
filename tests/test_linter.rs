@@ -631,6 +631,23 @@ fn test_loop_ranges() {
             None,
         ),
         ("$a and for any i in (1..#a) : ( for any j in ((i - #a) >> 1..100) : ( j > 0 ) )", None),
+        // The start is from 4998 to 5001, or from 2952 to 7047
+        ("$a and for any i in (5000 + ((#a - @a) >> 62)..5010) : ( i > 0 )", None),
+        ("$a and for any i in (5000 + (#a - @a) \\ 0x4000000000000000..5010) : ( i > 0 )", None),
+        ("$a and for any i in (5000 + ((#a - @a) >> 62)..5010 + #a) : ( i > 0 )", None),
+        (
+            "$a and for any i in (5000 + ((#a - @a) >> 52)..5010) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (5000 + ((#a - @a) >> 62)..10000 + #a) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        // The start is less than 0 in every file
+        (
+            "$a and for any i in (((#a - @a) >> 62) - 5000..10) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
         // So do divisions
         (
             "$a and for any i in (0..(filesize \\ 0x80000000) \\ 0x80000000) : ( i > 0 )",
