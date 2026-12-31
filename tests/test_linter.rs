@@ -528,6 +528,25 @@ fn test_loop_ranges() {
             "$a and for any i in (filesize..5000) : ( i > 0 )",
             Some("LARGE_LOOP_RANGE"),
         ),
+        // The number of matches in a part of the file is one value
+        (
+            "$a and for any i in (0..filesize - (#a in (0..15))) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..#a in (0..15) + filesize) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        ("$a and for any i in (0..#a in (0..15)) : ( i > 0 )", None),
+        ("$a and for any i in (0..#a in (0..filesize)) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..5000 + (#a in (0..15))) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize - (#a in (0..15))..filesize) : ( i > 0 )",
+            None,
+        ),
         // As many steps as some file sizes give, though not for all large files
         (
             "$a and for any i in (0..filesize % 65536) : ( i > 0 )",
@@ -1042,7 +1061,18 @@ fn test_spaces_do_not_hide_checks() {
             "{at_least_one}"
         );
     }
-    for negative in ["filesize | -1", "filesize ^ -1", "(-filesize - 1) & -2"] {
+    for negative in [
+        "filesize | -1",
+        "filesize ^ -1",
+        "(-filesize - 1) & -2",
+        "-1 + (uint8(0) \\ -2)",
+        "-1 + (filesize \\ -2)",
+        "-1 - (filesize \\ (uint8(0) + 1))",
+        "(uint8(0) + 2) \\ (-1 - (uint8(1) & 1))",
+        "(filesize + 1) * (-1 - uint8(0))",
+        "-2 >> (uint8(0) & 3)",
+        "(#a in (0..15)) - 17",
+    ] {
         assert!(
             negative_index(&format!("$a and @a[{negative}] > 0")),
             "{negative}"
@@ -1055,6 +1085,11 @@ fn test_spaces_do_not_hide_checks() {
         "filesize & 1",
         "(filesize + 7) >> (uint8(0) & 3)",
         "(filesize + 255) \\ (uint8(0) + 1)",
+        "uint8(0) \\ -2",
+        "(uint8(0) + 2) \\ (-1 - (uint8(1) & 3))",
+        "filesize * (-1 - uint8(0))",
+        "-2 >> uint8(0)",
+        "16 - (#a in (0..15))",
     ] {
         assert!(
             !negative_index(&format!("$a and @a[-({can_be_zero})] > 0")),

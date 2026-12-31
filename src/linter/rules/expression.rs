@@ -149,8 +149,62 @@ fn key_of_text(text: &str) -> u64 {
     key_of((tokens, place))
 }
 
+type Limits = (Option<i64>, Option<i64>);
+
+/// The limits of the number without its sign, and whether it is negative, if it has the
+/// same sign in every file
+fn size_limits(value: &Value) -> Option<(i64, Option<i64>, bool)> {
+    match (value.lowest(), value.highest()) {
+        (Some(low @ 0..), high) => Some((low, high, false)),
+        (low, Some(high @ ..=0)) => {
+            Some((high.checked_neg()?, low.and_then(i64::checked_neg), true))
+        }
+        _ => None,
+    }
+}
+
+fn with_sign((low, high): Limits, negative: bool) -> Limits {
+    if negative {
+        (high.map(|high| -high), low.map(|low| -low))
+    } else {
+        (low, high)
+    }
+}
+
+/// The lowest and the highest result of `*`, if one of the sides has no limit
+fn product_limits(left: &Value, right: &Value) -> Limits {
+    let Some(((a, _, minus_a), (b, _, minus_b))) = size_limits(left).zip(size_limits(right)) else {
+        return (None, None);
+    };
+    with_sign((a.checked_mul(b).or(Some(0)), None), minus_a != minus_b)
+}
+
+/// The lowest and the highest result of `\`, which rounds towards 0
+fn quotient_limits(left: &Value, right: &Value) -> Limits {
+    let size = |value| {
+        let (low, high) = Option::zip(Value::lowest(value), value.highest())?;
+        Some(low.saturating_abs().max(high.saturating_abs()))
+    };
+    let Some((nearest, farthest, minus)) = size_limits(right) else {
+        // The size of the result is at most that of the dividend
+        return (size(left).map(|size| -size), size(left));
+    };
+    // Nothing is divided by 0
+    let nearest = nearest.max(1);
+    let divide = |limit: i64, away_from_0: bool| {
+        if away_from_0 {
+            limit / nearest
+        } else {
+            farthest.map_or(0, |farthest| limit / farthest)
+        }
+    };
+    let low = left.lowest().map(|low| divide(low, low < 0));
+    let high = left.highest().map(|high| divide(high, high > 0));
+    with_sign((low, high), minus)
+}
+
 /// The lowest and the highest result of `&`, `|` or `^`
-fn bitwise_limits(operator: &str, left: &Value, right: &Value) -> (Option<i64>, Option<i64>) {
+fn bitwise_limits(operator: &str, left: &Value, right: &Value) -> Limits {
     let sides = [left, right];
     let [lowest, highest] = [sides.map(Value::lowest), sides.map(Value::highest)];
     let positive = lowest.map(|low| low.is_some_and(|low| low >= 0));
@@ -212,7 +266,6 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
 
     let (left, right) = (&left, &right);
     let positive = |value: &Value| value.lowest().is_some_and(|low| low >= 0);
-    let both_positive = positive(left) && positive(right);
     let limits = |value: &Value| value.lowest().zip(value.highest());
     let largest_size =
         |value| limits(value).map(|(low, high)| low.saturating_abs().max(high.saturating_abs()));
@@ -222,21 +275,7 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
             (left.lowest().map(shift), left.highest().map(shift))
         }
         ("\\" | "%", _, Some(0)) => return None,
-        ("\\", _, Some(divisor @ 1..)) => {
-            let divide = |limit: i64| limit / divisor;
-            (left.lowest().map(divide), left.highest().map(divide))
-        }
-        ("\\", ..) => {
-            // The size of the result is at most that of the dividend
-            let size = largest_size(left);
-            let low = if both_positive {
-                let lowest = left.lowest().zip(right.highest());
-                Some(lowest.and_then(|(a, b)| a.checked_div(b)).unwrap_or(0))
-            } else {
-                size.map(|size| -size)
-            };
-            (low, size)
-        }
+        ("\\", ..) => quotient_limits(left, right),
         ("%", ..) => {
             // The size of the result is less than that of the divisor and at most that of
             // the dividend, whose sign it has
@@ -259,17 +298,17 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
                     products.iter().max().copied(),
                 )
             }
-            _ if both_positive => {
-                let lowest = left.lowest().zip(right.lowest());
-                let product = lowest.and_then(|(a, b)| a.checked_mul(b));
-                (product.or(Some(0)), None)
-            }
-            _ => (None, None),
+            _ => product_limits(left, right),
         },
         (">>", ..) if positive(left) => {
             let bits = right.highest().filter(|bits| (0..64).contains(bits));
             let low = left.lowest().zip(bits).map(|(low, bits)| low >> bits);
             (low.or(Some(0)), left.highest())
+        }
+        // A shift by 64 or more gives 0
+        (">>", ..) if left.highest().is_some_and(|high| high < 0) => {
+            let stays = right.highest().is_some_and(|bits| bits < 64);
+            (left.lowest(), Some(if stays { -1 } else { 0 }))
         }
         ("<<", ..) if positive(left) => {
             let factor = right.highest().filter(|bits| (0..62).contains(bits));
@@ -403,6 +442,21 @@ impl<'a> Parser<'a> {
         Some(inside)
     }
 
+    /// Take the `in (` of a number of matches in a part of the file, as in `#a in (0..100)`
+    fn take_in(&mut self) -> bool {
+        let range = self.rest.trim_start().strip_prefix("in");
+        let inside = range.and_then(|range| range.trim_start().strip_prefix('('));
+        self.rest = inside.unwrap_or(self.rest);
+        inside.is_some()
+    }
+
+    /// The number of offsets in a range, if it is limited
+    fn most_matches(&self, range: &str) -> Option<i64> {
+        let (lower, upper) = range_bounds(range)?;
+        let steps = self.nested(upper)?.plus(self.nested(lower)?.times(-1)?)?;
+        Some(steps.highest()?.checked_add(1)?.max(0))
+    }
+
     fn binary(&mut self, level: usize) -> Option<Value> {
         let Some(operators) = OPERATORS.get(level) else {
             return self.unary();
@@ -446,7 +500,10 @@ impl<'a> Parser<'a> {
         let mut limits = (low, None, false);
         // The arguments of a call, the index of an item and the members of the result
         loop {
-            if self.take(&["("]).is_some() {
+            if token.starts_with('#') && self.take_in() {
+                let range = self.group()?;
+                limits = (low, self.most_matches(range), false);
+            } else if self.take(&["("]).is_some() {
                 let name: String = token.split_whitespace().collect();
                 let arguments = self.group()?;
                 limits = self.call(&name, arguments).unwrap_or(limits);
@@ -600,7 +657,7 @@ mod tests {
             ("filesize % #a", Some(0), None, true),
             ("#a % (i + 1)", Some(0), None, false),
             ("(filesize % 16) \\ #a", Some(0), Some(15), true),
-            ("(filesize % 16) \\ -2", Some(-15), Some(15), true),
+            ("(filesize % 16) \\ -2", Some(-7), Some(0), true),
             ("filesize \\ #a", Some(0), None, true),
             (
                 "(3 - filesize % 16) * uint8(0)",
