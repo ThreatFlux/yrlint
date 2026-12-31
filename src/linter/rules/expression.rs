@@ -235,6 +235,35 @@ fn bitwise_limits(operator: &str, left: &Value, right: &Value) -> Limits {
     }
 }
 
+/// The lowest and the highest result of `>>` by less than 64 bits in some files
+fn right_shift_limits(left: &Value, right: &Value) -> Limits {
+    let fewest = right.lowest().unwrap_or(0).max(0);
+    let most = right.highest().filter(|bits| *bits < 64);
+    let (mut low, mut high) = (left.lowest(), left.highest());
+    if fewest >= 32 && (low.is_some() || high.is_some()) {
+        // So many bits less make a limit of any number a useful one
+        (low, high) = (low.or(Some(i64::MIN)), high.or(Some(i64::MAX)));
+    }
+    // The fewest bits leave the most of a number, and 64 or more leave 0
+    let nearest_0 = |limit: i64| most.map_or(0, |most| limit >> most);
+    (
+        low.map(|low| {
+            if low < 0 {
+                low >> fewest
+            } else {
+                nearest_0(low)
+            }
+        }),
+        high.map(|high| {
+            if high < 0 {
+                nearest_0(high)
+            } else {
+                high >> fewest
+            }
+        }),
+    )
+}
+
 /// Whether no limit of the value gets too large to shift it by so many bits
 fn keeps_all_bits(value: &Value, bits: i64) -> bool {
     let mut limits = [value.lowest(), value.highest()].into_iter().flatten();
@@ -243,8 +272,13 @@ fn keeps_all_bits(value: &Value, bits: i64) -> bool {
 
 /// The value of an operation. `None` means that it has none, as after a division by 0.
 fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
-    if let ("<<" | ">>", Some(64..)) = (operator, right.constant()) {
-        return Some(Value::number(0));
+    if matches!(operator, "<<" | ">>") {
+        if right.highest().is_some_and(|bits| bits < 0) {
+            return None;
+        }
+        if right.lowest().is_some_and(|bits| bits >= 64) {
+            return Some(Value::number(0));
+        }
     }
     if let (Some(a), Some(b)) = (left.constant(), right.constant()) {
         let number = match operator {
@@ -284,10 +318,6 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
     let largest_size =
         |value| limits(value).map(|(low, high)| low.saturating_abs().max(high.saturating_abs()));
     let (low, high) = match (operator, left.constant(), right.constant()) {
-        (">>", _, Some(bits @ 0..64)) => {
-            let shift = |limit: i64| limit >> bits;
-            (left.lowest().map(shift), left.highest().map(shift))
-        }
         ("\\" | "%", _, Some(0)) => return None,
         ("\\", ..) => quotient_limits(left, right),
         ("%", ..) => {
@@ -314,16 +344,7 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
             }
             _ => product_limits(left, right),
         },
-        (">>", ..) if positive(left) => {
-            let bits = right.highest().filter(|bits| (0..64).contains(bits));
-            let low = left.lowest().zip(bits).map(|(low, bits)| low >> bits);
-            (low.or(Some(0)), left.highest())
-        }
-        // A shift by 64 or more gives 0
-        (">>", ..) if left.highest().is_some_and(|high| high < 0) => {
-            let stays = right.highest().is_some_and(|bits| bits < 64);
-            (left.lowest(), Some(if stays { -1 } else { 0 }))
-        }
+        (">>", ..) => right_shift_limits(left, right),
         ("<<", ..) if positive(left) => {
             let factor = right.highest().filter(|bits| (0..62).contains(bits));
             let high = factor.and_then(|bits| left.highest()?.checked_mul(1 << bits));

@@ -559,6 +559,56 @@ fn test_loop_ranges() {
             Some("LARGE_LOOP_RANGE"),
         ),
         ("$a and for any i in (0..(filesize >> 64) + 16) : ( i > 0 )", None),
+        // The number of bits can differ, but it has a lowest and a highest value
+        (
+            "$a and for any i in (0..filesize >> (64 + uint8(0))) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..filesize << (64 + uint8(0))) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..5000 >> (64 + uint8(0))) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..5000 << (64 + #a)) : ( i > 0 )",
+            None,
+        ),
+        // No file is so large that 63 bits leave a bit of its size, or 54 bits 1024
+        (
+            "$a and for any i in (0..filesize >> (63 + uint8(0))) : ( i > 0 )",
+            None,
+        ),
+        ("$a and for any i in (0..filesize >> 54) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..filesize >> (52 + uint8(0))) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize << (63 + uint8(0))) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize >> uint8(0)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        // The fewest bits give the longest range
+        (
+            "$a and for any i in (0..(filesize % 65536) >> (8 + uint8(0))) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize % 65536) >> (4 + uint8(0))) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        // A shift by a negative number has no value
+        (
+            "$a and for any i in (0..filesize >> (-1 - uint8(0))) : ( i > 0 )",
+            None,
+        ),
+        ("$a and for any i in (0..filesize << -1) : ( i > 0 )", None),
         (
             "$a and for any i in (filesize - (#a in (0..15))..filesize) : ( i > 0 )",
             None,
@@ -1093,6 +1143,10 @@ fn test_spaces_do_not_hide_checks() {
         "(filesize + 1) * (-1 - uint8(0))",
         "-2 >> (uint8(0) & 3)",
         "-1 + (-5 >> 64)",
+        "-1 + (-5 >> (64 + uint8(0)))",
+        "-1 - (filesize << (64 + uint8(0)))",
+        "((-filesize - 2) >> 62) - 1",
+        "-1 - ((uint8(0) - 9) >> (4 + uint8(1))) - 1",
         "(#a in (0..15)) - 17",
     ] {
         assert!(
@@ -1111,6 +1165,8 @@ fn test_spaces_do_not_hide_checks() {
         "(uint8(0) + 2) \\ (-1 - (uint8(1) & 3))",
         "filesize * (-1 - uint8(0))",
         "-2 >> uint8(0)",
+        "-2 >> (63 + uint8(0))",
+        "-1 - ((uint8(0) - 9) >> (3 + uint8(1)))",
         "(1 << 63) * (-1 - uint8(0))",
         "16 - (#a in (0..15))",
     ] {

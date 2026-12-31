@@ -46,8 +46,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   as `xor(1-9) wide`, are read. The first two caused wrong or missing issues.
 - `LARGE_LOOP_CONSTANT` is reported for loops such as `for any i in (0..5000)`,
   which it never was before. `LARGE_LOOP_RANGE` looks only at the range of a loop,
-  so not at a list of values such as `(1, filesize)`. Both checks work out how far a
-  range can go: `(filesize-16..filesize)` is short, `(0..filesize % 65536)` is not.
+  so not at a list of values such as `(1, filesize)`. Both checks work out the
+  distance between the ends of the range: `(filesize-16..filesize)` is short,
+  `(0..filesize % 65536)` is not. For a range that ends in matches or bytes and does
+  not use `filesize`, such as `(0..#a)`, only the distance that it has in every file
+  counts, so a range without a warning can still be a long one.
 - `MISSING_CONDITION` is also reported for a condition that has only comments.
 - `YARA_X_NEGATIVE_INDEX` works out the whole index: `@a[1 - 2]` is negative,
   `@a[-1 + 2]` is not, and `@a[3 - filesize]` depends on the file.
