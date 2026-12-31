@@ -3,16 +3,16 @@
 #
 # Build a fully static musl CLI and tini, then ship only those executables,
 # CA certificates and nonroot account data in distroless/static. No glibc,
-# zlib, GCC shared runtime, shell or package manager is shipped. Keep all
-# Cargo features and explicit runtime trust roots.
-# Repo-specific values are build ARGs; .github/workflows/docker.yml supplies
-# them from repository variables.
+# zlib, GCC shared runtime, shell or package manager is shipped: yrlint does
+# not need them, and leaving them out keeps their vulnerabilities out of the
+# image. Keep all Cargo features and explicit runtime trust roots.
+# Repo-specific values are build ARGs; `make docker-build` supplies them.
 #
 # Base images are pinned by digest for reproducibility (Scorecard
 # Pinned-Dependencies). Refresh with:
 #   docker buildx imagetools inspect <image> | awk '/^Digest:/{print $2}'
-# Dependabot refreshes the Rust builder; refresh the runtime digest with the
-# command above when it is updated.
+# Dependabot proposes base image updates; use the command above for any that it
+# misses.
 
 # Refresh trust data and its package provenance together. Distroless currently
 # has fixed CA data but stale package metadata; never globally dismiss the
@@ -46,7 +46,7 @@ ARG OCI_IMAGE_VENDOR=ThreatFlux
 ARG OCI_IMAGE_SOURCE=https://github.com/ThreatFlux/yrlint
 
 # tini-static preserves signal forwarding and zombie reaping without a libc
-# dependency. Build tools stay in the builder; OpenSSL is vendored by Cargo.
+# dependency. Build tools stay in the builder.
 RUN apk add --no-cache \
     binutils \
     build-base \

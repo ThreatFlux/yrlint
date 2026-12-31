@@ -30,7 +30,7 @@ pub struct Config {
     )]
     pub min_atom_length: usize,
 
-    /// List of regex patterns to forbid (for performance reasons)
+    /// Regex fragments to forbid for performance reasons (compared as literal text)
     #[serde(default)]
     pub forbid_patterns: Vec<String>,
 
@@ -45,7 +45,7 @@ pub struct Config {
     )]
     pub max_rule_name_length: usize,
 
-    /// Check for duplicate strings across different rules
+    /// Reserved for duplicate string checks across rules; not implemented yet
     #[serde(default, deserialize_with = "lenient::bool")]
     pub check_cross_rule_duplicates: bool,
 
@@ -61,7 +61,7 @@ pub struct Config {
     #[serde(default = "default_true", deserialize_with = "lenient::bool")]
     pub warn_large_loops: bool,
 
-    /// Maximum recommended filesize value for loop bounds
+    /// Largest constant loop bound that is not flagged
     #[serde(default = "default_loop_max_size", deserialize_with = "lenient::usize")]
     pub loop_max_size: usize,
 

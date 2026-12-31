@@ -11,7 +11,8 @@ Please be respectful and considerate of others when contributing to this project
 1. Fork the repository
 2. Clone your fork, replacing `YOUR_USERNAME` with your GitHub username: `git clone https://github.com/YOUR_USERNAME/yrlint.git`
 3. Create a new branch for your feature: `git checkout -b feature-name`
-4. Install development dependencies: `cargo build`
+4. Install Rust with [rustup](https://rustup.rs/). The toolchain, Clippy and
+   rustfmt versions come from `rust-toolchain.toml`.
 
 ## Development Workflow
 
@@ -27,16 +28,18 @@ cargo build
 cargo test
 ```
 
-To run integration tests (requires the binary to be built):
+To run the integration tests, which build and run the binary:
 
 ```bash
-RUN_INTEGRATION_TESTS=1 cargo test -- --ignored
+make test-integration
 ```
 
 ### Linting
 
+CI denies warnings in all targets:
+
 ```bash
-cargo clippy
+cargo clippy --locked --all-targets --all-features -- -D warnings
 ```
 
 ### Formatting
@@ -47,7 +50,8 @@ cargo fmt
 
 ## Pull Request Process
 
-1. Ensure your code passes all tests and linting
+1. Ensure your code passes all tests and linting: `make ci` runs the format
+   check, Clippy and the tests
 2. Update documentation if needed
 3. Add tests for new features
 4. Create a pull request with a clear description of the changes
