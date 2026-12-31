@@ -582,6 +582,41 @@ fn test_loop_ranges() {
             None,
         ),
         ("$a and for any i in (0..filesize >> 54) : ( i > 0 )", None),
+        ("$a and for any i in (0..filesize >> 62) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..(filesize >> 31) >> 31) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..((filesize >> 1) >> 30) >> 31) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize >> 31) >> 21) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        // So do divisions
+        (
+            "$a and for any i in (0..(filesize \\ 0x80000000) \\ 0x80000000) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize \\ 0x80000000) >> 31) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..filesize \\ 0x80000000) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        // These still grow with the file
+        (
+            "$a and for any i in (0..(filesize >> 1) * (uint8(0) + 1)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..(filesize >> 9) << 9) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
         (
             "$a and for any i in (0..filesize >> (52 + uint8(0))) : ( i > 0 )",
             Some("LARGE_LOOP_RANGE"),
@@ -643,6 +678,10 @@ fn test_loop_ranges() {
             Some("LARGE_LOOP_CONSTANT"),
         ),
         ("$a and for any i in (0..#a) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..uint8(0) + filesize) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
         ("$a and for any i in (0..uint32(4)) : ( i > 0 )", None),
         // Bounds that are expressions
         (
@@ -1123,6 +1162,7 @@ fn test_spaces_do_not_hide_checks() {
         "filesize | 1",
         "1 | filesize",
         "(filesize + 1) * (uint16(0) + 1)",
+        "((filesize >> 1) + 1) * (uint16(0) + 1)",
         "(filesize + 8) >> (uint8(0) & 3)",
         "(uint8(0) + 1) << (uint8(1) & 3)",
         "(filesize + 256) \\ (uint8(0) + 1)",

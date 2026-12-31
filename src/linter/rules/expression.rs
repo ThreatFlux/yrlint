@@ -86,10 +86,17 @@ impl Value {
 
     /// The largest number without its sign that it can have in a file of up to 4 TB
     fn largest_size(&self) -> Option<i64> {
-        let size = |limit: Option<i64>| limit.map_or(Some(1 << 42), i64::checked_abs);
+        const FILE_SIZE: i64 = 1 << 42;
+        let size = |limit: Option<i64>| limit.map_or(Some(FILE_SIZE), i64::checked_abs);
         let number = self.number.checked_abs()?;
         self.terms.values().try_fold(number, |sum, term| {
-            let largest = size(term.low)?.max(size(term.high)?);
+            let (low, high) = (size(term.low)?, size(term.high)?);
+            let largest = if term.uses_filesize {
+                // The limit that is farther from 0 can be that of all numbers
+                low.min(high).max(low.max(high).min(FILE_SIZE))
+            } else {
+                low.max(high)
+            };
             sum.checked_add(largest.checked_mul(term.factor.checked_abs()?)?)
         })
     }
@@ -197,6 +204,15 @@ fn product_limits(left: &Value, right: &Value) -> Limits {
     with_sign((a.checked_mul(b).or(Some(0)), None), minus_a != minus_b)
 }
 
+/// The limits of a value that gets smaller, where that of all numbers is a useful one. If
+/// neither limit is known, then neither is returned.
+fn limits_to_reduce(value: &Value) -> Limits {
+    match (value.lowest(), value.highest()) {
+        (None, None) => (None, None),
+        (low, high) => (low.or(Some(i64::MIN)), high.or(Some(i64::MAX))),
+    }
+}
+
 /// The lowest and the highest result of `\`, which rounds towards 0
 fn quotient_limits(left: &Value, right: &Value) -> Limits {
     let size = |value| {
@@ -216,8 +232,13 @@ fn quotient_limits(left: &Value, right: &Value) -> Limits {
             farthest.map_or(0, |farthest| limit / farthest)
         }
     };
-    let low = left.lowest().map(|low| divide(low, low < 0));
-    let high = left.highest().map(|high| divide(high, high > 0));
+    let (low, high) = if nearest > 1 {
+        limits_to_reduce(left)
+    } else {
+        (left.lowest(), left.highest())
+    };
+    let low = low.map(|low| divide(low, low < 0));
+    let high = high.map(|high| divide(high, high > 0));
     with_sign((low, high), minus)
 }
 
@@ -254,11 +275,11 @@ fn bitwise_limits(operator: &str, left: &Value, right: &Value) -> Limits {
 fn right_shift_limits(left: &Value, right: &Value) -> Limits {
     let fewest = right.lowest().unwrap_or(0).max(0);
     let most = right.highest().filter(|bits| *bits < 64);
-    let (mut low, mut high) = (left.lowest(), left.highest());
-    if fewest >= 32 && (low.is_some() || high.is_some()) {
-        // So many bits less make a limit of any number a useful one
-        (low, high) = (low.or(Some(i64::MIN)), high.or(Some(i64::MAX)));
-    }
+    let (low, high) = if fewest > 0 {
+        limits_to_reduce(left)
+    } else {
+        (left.lowest(), left.highest())
+    };
     // The fewest bits leave the most of a number, and 64 or more leave 0
     let nearest_0 = |limit: i64| most.map_or(0, |most| limit >> most);
     (
@@ -346,19 +367,19 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
                 high.into_iter().chain(largest).min(),
             )
         }
-        ("*", ..) => match (limits(left), limits(right)) {
-            (Some((a, b)), Some((c, d))) => {
-                let mut products = Vec::new();
-                for (first, second) in [(a, c), (a, d), (b, c), (b, d)] {
-                    products.push(first.checked_mul(second)?);
-                }
-                (
+        ("*", ..) => limits(left)
+            .zip(limits(right))
+            .and_then(|((a, b), (c, d))| {
+                let ends = [(a, c), (a, d), (b, c), (b, d)];
+                let products: Option<Vec<_>> =
+                    ends.iter().map(|(a, b)| a.checked_mul(*b)).collect();
+                let products = products?;
+                Some((
                     products.iter().min().copied(),
                     products.iter().max().copied(),
-                )
-            }
-            _ => product_limits(left, right),
-        },
+                ))
+            })
+            .unwrap_or_else(|| product_limits(left, right)),
         (">>", ..) => right_shift_limits(left, right),
         ("<<", ..) if positive(left) => {
             let factor = right.highest().filter(|bits| (0..62).contains(bits));
@@ -677,9 +698,9 @@ mod tests {
             ("3 - filesize", None, Some(3), true),
             ("filesize * 2 + 1", Some(1), None, true),
             ("filesize * -2", None, Some(0), true),
-            ("filesize \\ 4", Some(0), None, true),
-            ("filesize >> 4", Some(0), None, true),
-            ("(filesize + 8) >> 2", Some(2), None, true),
+            ("filesize \\ 4", Some(0), Some(i64::MAX / 4), true),
+            ("filesize >> 4", Some(0), Some(i64::MAX >> 4), true),
+            ("(filesize + 8) >> 2", Some(2), Some(i64::MAX >> 2), true),
             ("filesize << 1", Some(0), None, true),
             ("filesize % 10", Some(0), Some(9), true),
             ("(filesize - 1) % 10", Some(-1), Some(9), true),
@@ -724,8 +745,18 @@ mod tests {
             ("uint8(0) << 40", Some(0), Some(0xFF << 40), false),
             ("uint8(0) | 1", Some(1), Some(0xFF), false),
             ("1 + uint8(0) | 2 + uint8(1)", Some(2), Some(0x1FF), false),
-            ("filesize \\ 2 - filesize \\ 3", None, None, true),
-            ("(filesize - 4) \\ 2 - filesize \\ 2", None, None, true),
+            (
+                "filesize \\ 2 - filesize \\ 3",
+                Some(-(i64::MAX / 3)),
+                Some(i64::MAX / 2),
+                true,
+            ),
+            (
+                "(filesize - 4) \\ 2 - filesize \\ 2",
+                Some(-2 - i64::MAX / 2),
+                Some(i64::MAX / 2),
+                true,
+            ),
             ("(i ^ 1) - (i ^ 2)", None, None, false),
             ("#a - #b", None, None, false),
             ("@a[1] - @a[11]", None, None, false),
