@@ -149,10 +149,12 @@ impl Value {
 
     /// One value for some values, such as the smallest or any of them. `limits_of` gives
     /// its limits, given those of the values. What the values share stays apart, so that
-    /// it still cancels out in a difference.
+    /// it still cancels out in a difference. `by_filesize` says whether the file size decides
+    /// which value it is, also where the rest of each value does not depend on it.
     pub fn one_of(
         values: &[Self],
         key: u64,
+        by_filesize: bool,
         limits_of: impl FnOnce(&[Limits]) -> Limits,
     ) -> Option<Self> {
         let uses_filesize = values.iter().any(Self::uses_filesize);
@@ -174,7 +176,7 @@ impl Value {
             .collect();
         let rest = rest?;
         let (low, high) = limits_of(&rest.iter().map(Self::limits).collect::<Vec<_>>());
-        let uses_filesize = rest.iter().any(Self::uses_filesize);
+        let uses_filesize = by_filesize || rest.iter().any(Self::uses_filesize);
         shared.plus(Self::unknown(key, low, high, uses_filesize))
     }
 
@@ -753,7 +755,7 @@ fn absolute(value: Value, key: u64) -> Option<Value> {
 /// The smaller value: one of the two, if the text tells which
 fn smaller(a: Value, b: Value, key: u64) -> Option<Value> {
     if can_differ_in_sign(&a, &b) {
-        return Value::one_of(&[a, b], key, widest);
+        return either(a, b, key);
     }
     let steps = b.steps_from(&a);
     if steps.lowest.is_some_and(|steps| steps >= 0) {
@@ -762,7 +764,7 @@ fn smaller(a: Value, b: Value, key: u64) -> Option<Value> {
     if steps.highest.is_some_and(|steps| steps <= 0) {
         return Some(b);
     }
-    Value::one_of(&[a, b], key, |limits| {
+    Value::one_of(&[a, b], key, false, |limits| {
         let high = limits.iter().filter_map(|(_, high)| *high).min();
         (widest(limits).0, high)
     })
@@ -771,7 +773,7 @@ fn smaller(a: Value, b: Value, key: u64) -> Option<Value> {
 /// The larger value: one of the two, if the text tells which
 fn larger(a: Value, b: Value, key: u64) -> Option<Value> {
     if can_differ_in_sign(&a, &b) {
-        return Value::one_of(&[a, b], key, widest);
+        return either(a, b, key);
     }
     let steps = b.steps_from(&a);
     if steps.lowest.is_some_and(|steps| steps >= 0) {
@@ -780,7 +782,7 @@ fn larger(a: Value, b: Value, key: u64) -> Option<Value> {
     if steps.highest.is_some_and(|steps| steps <= 0) {
         return Some(a);
     }
-    Value::one_of(&[a, b], key, |limits| {
+    Value::one_of(&[a, b], key, false, |limits| {
         let low = limits.iter().filter_map(|(low, _)| *low).max();
         (low, widest(limits).1)
     })
@@ -793,6 +795,13 @@ fn can_differ_in_sign(a: &Value, b: &Value) -> bool {
     let both = |test: fn(&Value) -> bool| test(a) && test(b);
     !both(|value| value.lowest().is_some_and(|low| low >= 0))
         && !both(|value| value.highest().is_some_and(|high| high < 0))
+}
+
+/// One of two values, where their signs decide which. The part that they share can change
+/// the signs, so the choice depends on all of both values.
+fn either(a: Value, b: Value, key: u64) -> Option<Value> {
+    let by_filesize = a.uses_filesize() || b.uses_filesize();
+    Value::one_of(&[a, b], key, by_filesize, widest)
 }
 
 /// The lowest and highest value of a function, whatever its arguments are

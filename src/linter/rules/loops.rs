@@ -66,12 +66,14 @@ pub fn find_loops(text: &str) -> Loops<'_> {
                 });
             }
             ends.and_then(|(lower, upper)| {
-                Value::one_of(&[lower, upper], key, |limits| (limits[0].0, limits[1].1))
+                Value::one_of(&[lower, upper], key, false, |limits| {
+                    (limits[0].0, limits[1].1)
+                })
             })
         } else {
             let items = split_list(values).into_iter();
             let values: Option<Vec<_>> = items.map(|item| evaluate_with(item, &names)).collect();
-            values.and_then(|values| Value::one_of(&values, key, widest))
+            values.and_then(|values| Value::one_of(&values, key, false, widest))
         };
 
         let after_values = whole.end() + values.len() + 1;

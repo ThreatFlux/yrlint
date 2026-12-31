@@ -839,6 +839,28 @@ fn test_loop_ranges() {
             "$a and for any i in (0..filesize - math.min(filesize - 4, filesize \\ 2)) : ( i > 0 )",
             Some("LARGE_LOOP_RANGE"),
         ),
+        // The file size decides whether it is 5 or 2000
+        (
+            "$a and for any i in (0..filesize - math.min(filesize - 5, filesize - 2000)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize - math.max(filesize - 5, filesize - 2000)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize - math.min(filesize - 5, filesize - 900)) : ( i > 0 )",
+            None,
+        ),
+        // Here the signs are the same, so the largest one is 2000 more in every file
+        (
+            "$a and for any i in (0..math.max(filesize + 5, filesize + 2000) - filesize) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (0..math.min(filesize - 5000, filesize - 5000) - filesize + 5009) : ( i > 0 )",
+            None,
+        ),
         // A variable stays as close to the file size as the range that it comes from
         (
             "$a and for any i in (filesize..filesize + 1) : ( for any j in (filesize..i) : ( j > 0 ) )",
