@@ -170,7 +170,7 @@ requires a `reference` field and sets a rule name pattern.
 | `check_cross_rule_duplicates` | `false` | Accepted, but not implemented yet and has no effect |
 | `check_condition_order` | `true` | Suggest putting `filesize` and file header checks first |
 | `warn_large_loops` | `true` | Warn about loops with large iteration ranges |
-| `loop_max_size` | `1024` | Largest constant loop bound that is not flagged |
+| `loop_max_size` | `1024` | Largest constant range of a loop that is not flagged |
 | `check_rule_complexity` | `true` | Warn about deeply nested or very long conditions |
 | `max_condition_depth` | `5` | Maximum depth of nested parentheses in a condition |
 | `enforce_yara_x` | `false` | Flag constructs that YARA-X rejects |
@@ -236,7 +236,7 @@ YRLint checks for a wide range of issues, including:
 - Use of disallowed modules
 - Modules that a file imports but none of its rules use. A file with an `include`
   is not checked, because the included rules may use the module
-- Use of `pe.is_pe` where a file header check is enough
+- Use of the `pe` module only for `pe.is_pe`, where a file header check can be enough
 
 ## Exit Codes
 

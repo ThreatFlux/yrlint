@@ -1,4 +1,5 @@
 use super::check_strings::text_bytes;
+use super::expression::{evaluate, until_closed};
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{mask_literals, Rule};
@@ -43,7 +44,12 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
     }
 
     // Check for negative array indices (not allowed in YARA-X)
-    if Regex::new(r"\[\s*-").unwrap().is_match(&masked) {
+    let has_negative_index = masked.match_indices('[').any(|(start, _)| {
+        until_closed(&masked[start + 1..])
+            .and_then(evaluate)
+            .is_some_and(|index| index.known && index.number < 0)
+    });
+    if has_negative_index {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),

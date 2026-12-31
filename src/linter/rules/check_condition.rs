@@ -1,3 +1,4 @@
+use super::expression::{evaluate, range_bounds, until_closed, FILESIZE_PART};
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{find_imports, has_includes, mask_literals, Rule};
@@ -39,18 +40,30 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
     let string_name = Regex::new(r"([$#@!])[a-zA-Z0-9_]+").unwrap();
     let condition = &string_name.replace_all(condition, "$1");
 
-    // The start of the range of a loop: `for any i in (`. No colon comes before it, so
-    // a range after `in` in the body of a loop does not count.
-    let range_start = r"\bfor\b[^:]*?\bin\s*\(";
+    // What a loop goes over: `for any i in (`. No colon comes before it, so a range
+    // after `in` in the body of a loop does not count.
+    let loop_start = Regex::new(r"\bfor\b[^:]*?\bin\s*\(").unwrap();
+    let mut over_filesize = false;
+    let mut largest_range = 0;
+    for start in loop_start.find_iter(condition) {
+        // It can also be a list of values, which has no bounds
+        let bounds = until_closed(&condition[start.end()..]).and_then(range_bounds);
+        let Some((lower, upper)) = bounds else {
+            continue;
+        };
+        let (Some(lower), Some(upper)) = (evaluate(lower), evaluate(upper)) else {
+            continue;
+        };
+        let steps = upper.number.saturating_sub(lower.number);
+        if (lower.filesize || upper.filesize) && steps >= FILESIZE_PART {
+            over_filesize = true;
+        } else if upper.known {
+            // A lower bound that only a scan can tell is usually small
+            largest_range = largest_range.max(steps);
+        }
+    }
 
-    // Look for for-loops with filesize or large constant as bound
-    let loop_pattern = Regex::new(&format!(
-        // The built-in follows `(`, `..` or an operator, not the dot of a member
-        r"{range_start}(?:[^:]*(?:\.\.|[^\w\s.]))?\s*filesize\b"
-    ))
-    .unwrap();
-
-    if loop_pattern.is_match(condition) {
+    if over_filesize {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
@@ -62,29 +75,7 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         });
     }
 
-    // Also check for large numeric constants in loop bounds
-    let large_constant_pattern = Regex::new(&format!(
-        r"{range_start}[^:]*?\.\.\s*(0x[0-9a-fA-F]+|\d+)(KB|MB)?\s*\)"
-    ))
-    .unwrap();
-
-    let largest_bound = large_constant_pattern
-        .captures_iter(condition)
-        .filter_map(|bound| {
-            let unit = match bound.get(2).map(|unit| unit.as_str()) {
-                Some("KB") => 1024,
-                Some(_) => 1024 * 1024,
-                None => 1,
-            };
-            let value = match bound[1].strip_prefix("0x") {
-                Some(digits) => usize::from_str_radix(digits, 16),
-                None => bound[1].parse(),
-            };
-            value.ok()?.checked_mul(unit)
-        })
-        .max();
-
-    if let Some(value) = largest_bound.filter(|value| *value > config.loop_max_size) {
+    if usize::try_from(largest_range).is_ok_and(|range| range > config.loop_max_size) {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
@@ -92,8 +83,8 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
             severity: IssueSeverity::Warning,
             code: "LARGE_LOOP_CONSTANT".to_string(),
             message: format!(
-                "Loop uses a large upper bound: {} (max recommended: {})",
-                value, config.loop_max_size
+                "Loop goes over a large range: {} (max recommended: {})",
+                largest_range, config.loop_max_size
             ),
             suggested_fix: None, // No automatic fix, need more context
         });
@@ -230,20 +221,25 @@ fn check_allowed_modules(
         }
     }
 
-    let is_pe = Regex::new(r"\bpe\s*\.\s*is_pe\b").unwrap();
-
     // Check for unnecessary module usage (e.g., using pe module just for header check)
-    if rule.modules.contains(&"pe".to_string()) && is_pe.is_match(condition) {
-        // Suggest using uint16(0) instead of pe.is_pe
+    let pe_members: Vec<_> = Regex::new(r"\bpe\s*\.\s*(\w+)")
+        .unwrap()
+        .captures_iter(condition)
+        .map(|member| member.extract::<1>().1[0])
+        .collect();
+    let only_is_pe = !pe_members.is_empty() && pe_members.iter().all(|name| *name == "is_pe");
+
+    if rule.modules.contains(&"pe".to_string()) && only_is_pe {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
             line: rule.line_number,
             severity: IssueSeverity::Info,
             code: "UNNECESSARY_MODULE_USE".to_string(),
-            message:
-                "Consider using 'uint16(0) == 0x5A4D' instead of 'pe.is_pe' for better performance"
-                    .to_string(),
+            message: "The rule uses the pe module only for 'pe.is_pe'. If the 'MZ' bytes are \
+                      enough, 'uint16(0) == 0x5A4D' is faster, but it also matches files that \
+                      are not valid PE files"
+                .to_string(),
             suggested_fix: None, // No automatic fix, would need to rewrite the condition
         });
     }

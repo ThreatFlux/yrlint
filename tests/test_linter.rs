@@ -434,6 +434,49 @@ fn test_loop_ranges() {
             Some("LARGE_LOOP_CONSTANT"),
         ),
         ("$a and for any i in (0..1024) : ( i > 1 )", None),
+        // A list of values, not a range
+        ("$a and for any i in (1, filesize) : ( i > 0 )", None),
+        (
+            "$a and for any i in (1, 5000, filesize - 4) : ( i > 0 )",
+            None,
+        ),
+        // Few steps, whatever the size of the file
+        (
+            "$a and for any i in (filesize-16 .. filesize) : ( i > 0 )",
+            None,
+        ),
+        ("$a and for any i in (0..filesize % 16) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..math.min(filesize, 64)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..uint8(filesize - 1)) : ( i > 0 )",
+            None,
+        ),
+        ("$a and for any i in (5000 .. 5000 + 16) : ( i > 0 )", None),
+        ("$a and for any i in (0..#a + 5000) : ( i > 0 )", None),
+        // Bounds that are expressions
+        (
+            "$a and for any i in (0..2 * 1KB) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (filesize - 5000 .. filesize) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (0..(filesize - @a[1]) \\ 2) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..math.max(filesize, 64)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (1, filesize) : ( for any j in (0..filesize) : ( i > j ) )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
         // Neither range is that of a loop
         ("for any i in (1..#a) : ( @a[i] < filesize - 4 )", None),
         (
@@ -513,6 +556,12 @@ fn test_is_pe_advice_uses_a_two_byte_check() {
     let advice = messages(&results, "UNNECESSARY_MODULE_USE");
     assert_eq!(advice.len(), 1);
     assert!(advice[0].contains("'uint16(0) == 0x5A4D'"), "{}", advice[0]);
+    // The two bytes alone do not make a PE file
+    assert!(
+        advice[0].contains("files that are not valid PE files"),
+        "{}",
+        advice[0]
+    );
 }
 
 #[test]
@@ -848,11 +897,23 @@ fn test_spaces_do_not_hide_checks() {
     assert!(negative_index("$a and @a[-1] > 0"));
     assert!(negative_index("$a and @a[ - 1] > 0"));
     assert!(!negative_index("$a and @a[1] - 1 > 0"));
+    // Only the whole index tells whether it is negative
+    assert!(negative_index("$a and @a[1 - 2] > 0"));
+    assert!(negative_index("$a and @a[(-2) * (3 - 1)] > 0"));
+    assert!(negative_index("$a and !a[ -1 ] > 0"));
+    assert!(negative_index("$a and @a[@a[-1]] > 0"));
+    assert!(!negative_index("$a and @a[ -1 + 2] > 0"));
+    assert!(!negative_index("$a and @a[-1 * -1] > 0"));
+    assert!(!negative_index(
+        "$a and for all i in (1..2) : ( @a[-i + 3] > 0 )"
+    ));
 
     for (condition, found) in [
         ("$a and pe.is_pe", true),
         ("$a and pe . is_pe", true),
         ("$a and pe.is_pe_file and pe.size > 1", false),
+        // The rule needs the module anyway
+        ("$a and pe.is_pe and pe.number_of_sections > 1", false),
     ] {
         let content = format!(
             "import \"pe\"\n{}",

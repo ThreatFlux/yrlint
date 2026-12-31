@@ -45,7 +45,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   are read as metadata values, and string modifiers after one with arguments, such
   as `xor(1-9) wide`, are read. The first two caused wrong or missing issues.
 - `LARGE_LOOP_CONSTANT` is reported for loops such as `for any i in (0..5000)`,
-  which it never was before. `LARGE_LOOP_RANGE` looks only at the range of a loop.
+  which it never was before. `LARGE_LOOP_RANGE` looks only at the range of a loop,
+  so not at a list of values such as `(1, filesize)`. Both checks work out how far a
+  range goes, for example that `(filesize-16..filesize)` is short.
+- `YARA_X_NEGATIVE_INDEX` works out the whole index: `@a[1 - 2]` is negative and
+  `@a[-1 + 2]` is not.
 - Anonymous strings (`$ = "text"`) get the same checks of their value and modifiers
   as named strings. They were skipped before.
 - A string, regex, hex string or comment without an end is a parse error that
@@ -57,8 +61,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   never was before.
 - The line number of a `private` or `global` rule is that of the rule, not of the
   blank lines and comments above it.
-- The advice to replace `pe.is_pe` gives `uint16(0) == 0x5A4D`. The earlier
-  `uint32(0) == 0x5A4D` does not match PE files.
+- The advice on `pe.is_pe` gives `uint16(0) == 0x5A4D`, because the earlier
+  `uint32(0) == 0x5A4D` does not match PE files. It also says that the two bytes
+  match other files too, and appears only for rules that use the `pe` module for
+  nothing else.
 - A path that does not exist is an error with exit code 1. YRLint used to report
   "No issues found!".
 - `release.yml` ends the Windows archive's `.sha256` line with LF, like the
