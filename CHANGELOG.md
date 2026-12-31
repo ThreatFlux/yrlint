@@ -7,16 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-31
+
 ### Changed
-- Updated Rust to 1.100.0 across local development, CI, releases and Docker.
-  The official Rust 1.100 image is pinned by digest; requested components are
-  installed before the nonroot build and the compiler version is asserted.
-- Refreshed all direct crate requirements, the dependency lockfile, GitHub
-  Actions and Docker image pins to their latest stable releases.
-- Adopted the verified shared release workflow for current-main publishing
-  and read-only feature previews.
-- Replaced deprecated `serde_yaml` and its unmaintained `unsafe-libyaml`
-  dependency with the maintained pure-Rust `serde-saphyr` YAML parser.
+- Runs that passed can fail now: a string that is not defined, a path that does not
+  exist, and a string, regex, hex string or comment without an end are errors. See the
+  fixes below, which also add warnings for strings, imports and loops.
+- Updated Rust to 1.101.0 in `rust-toolchain.toml`, CI, releases and Docker.
+- Updated `serde_json`, `thiserror` and the locked dependencies, and the GitHub Actions
+  and Docker image pins to their latest stable releases.
 
 ### Fixed
 - Rules that are indented, or that follow a comment or another rule on the same
@@ -75,6 +74,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   nothing else.
 - A path that does not exist is an error with exit code 1. YRLint used to report
   "No issues found!".
+
+## [0.1.10] - 2026-11-13
+
+### Changed
+- The Docker build uses the official Rust 1.100.0 image, pinned by digest, and no longer
+  bootstraps the compiler from the 1.99.1 image. Requested components are installed
+  before the nonroot build and the compiler version is asserted.
+- Adopted the verified shared release workflow for current-main publishing
+  and read-only feature previews.
+
+## [0.1.9] - 2026-11-12
+
+### Changed
+- Updated Rust to 1.100.0 across local development, CI, releases and Docker.
+  The pinned 1.99.1 image only bootstraps the compiler until official 1.100
+  container tags are available; the compiled Rust version is asserted.
+
+## [0.1.6] - 2026-10-21
+
+### Changed
+- Refreshed all direct crate requirements, the dependency lockfile, GitHub
+  Actions and Docker image pins to their latest stable releases.
+- Replaced deprecated `serde_yaml` and its unmaintained `unsafe-libyaml`
+  dependency with the maintained pure-Rust `serde-saphyr` YAML parser.
+
+### Fixed
 - `release.yml` ends the Windows archive's `.sha256` line with LF, like the
   Unix archives' files. The 0.1.4 and 0.1.5 `yrlint-windows-amd64.zip.sha256`
   assets have no line ending at all; `shasum -a 256 -c` and `sha256sum -c`
