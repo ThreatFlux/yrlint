@@ -24,7 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--fix` renames an unused string `$name` to `$_name`, unless that name is taken
   or a set in the condition, such as `$_*`, would include it. It also renames
   `desc`, `author_name` and `created`, and puts an added metadata field on its own
-  line. The number of fixed issues counts only changes that were made, and a fix
+  line. A name that `required_meta` lists is not reported or renamed. The number
+  of fixed issues counts only changes that were made, and a fix
   for one of two rules with the same name no longer overwrites the other.
 - `UNUSED_STRING` resolves `them` and sets such as `$a*`, so it no longer reports
   strings that are used.
@@ -40,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer cause issues such as `UNBALANCED_PARENTHESES`.
 - Metadata and string values with an escaped quote or slash are read to their
   end. Length and regex checks used to see only the part before it.
+- Anonymous strings (`$ = "text"`) get the same checks of their value and modifiers
+  as named strings. They were skipped before.
 - A string, regex, hex string or comment without an end is a parse error that
   names its line. A `}` in its last characters could close the rule before.
 - `SHORT_STRING`, `NOCASE_ON_SHORT_STRING` and `REPEATED_BYTES` count an escape

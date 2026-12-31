@@ -470,20 +470,58 @@ fn test_commented_metadata_does_not_count() {
     }
 }
 
-/// Lint `content` with the YARA-X checks on, and return the issue codes, the
-/// number of fixes and the file afterwards.
-fn lint_yara_x(content: &str) -> (Vec<String>, usize, String) {
+/// Lint and fix `content` with `config`, and return the issue codes, the number
+/// of fixes and the file afterwards.
+fn fix_with(content: &str, config: &Config) -> (Vec<String>, usize, String) {
     let temp_dir = tempdir().unwrap();
     let file_path = temp_dir.path().join("rule.yar");
     fs::write(&file_path, content).unwrap();
+    let results = lint_files(&[&file_path], config, true).unwrap();
+    let codes = results.issues.iter().map(|i| i.code.clone()).collect();
+    let fixed = fs::read_to_string(&file_path).unwrap();
+    (codes, results.fixed_count, fixed)
+}
+
+/// Lint and fix `content` with the YARA-X checks on.
+fn lint_yara_x(content: &str) -> (Vec<String>, usize, String) {
     let config = Config {
         enforce_yara_x: true,
         ..Config::default()
     };
-    let results = lint_files(&[&file_path], &config, true).unwrap();
-    let codes = results.issues.iter().map(|i| i.code.clone()).collect();
-    let fixed = fs::read_to_string(&file_path).unwrap();
-    (codes, results.fixed_count, fixed)
+    fix_with(content, &config)
+}
+
+#[test]
+fn test_fix_keeps_required_metadata_names() {
+    for (old, new) in [
+        ("desc", "description"),
+        ("author_name", "author"),
+        ("created", "date"),
+    ] {
+        let content = format!(
+            "rule test_rule {{\n    meta:\n        {old} = \"d\"\n    condition:\n        true\n}}\n"
+        );
+        let requiring = |names: &[&str]| Config {
+            required_meta: names.iter().map(|name| name.to_string()).collect(),
+            ..Config::default()
+        };
+
+        // The configured name is right, so there is nothing to report or rename
+        let config = requiring(&[old]);
+        let (codes, fixed_count, fixed) = fix_with(&content, &config);
+        assert!(codes.is_empty(), "{old}: {codes:?}");
+        assert_eq!((fixed_count, &fixed), (0, &content), "{old}");
+
+        // With both names required, the missing one is added next to it
+        let config = requiring(&[old, new]);
+        let (codes, fixed_count, fixed) = fix_with(&content, &config);
+        assert_eq!(codes, ["MISSING_REQUIRED_META"], "{old}");
+        assert_eq!(fixed_count, 1, "{old}");
+        let added = format!("    meta:\n        {new} = \"\"\n");
+        assert_eq!(fixed, content.replace("    meta:\n", &added));
+        let (codes, _, _) = fix_with(&fixed, &config);
+        assert_eq!(codes, ["EMPTY_META_VALUE"], "{old}");
+    }
 }
 
 #[test]
@@ -543,6 +581,43 @@ fn test_base64_length_counts_the_bytes_that_match() {
             .iter()
             .filter(|code| *code == "YARA_X_BASE64_TOO_SHORT");
         assert_eq!(found.count(), count, "{value}");
+    }
+}
+
+#[test]
+fn test_anonymous_strings_are_checked() {
+    for (value, short) in [("ab", true), ("abc", false), (r"\x90\x91", true)] {
+        for modifiers in ["base64", "wide base64", "base64wide"] {
+            let strings =
+                format!("        $ = \"{value}\" {modifiers}\n        $ = \"long enough\"");
+            let (mut codes, _, _) = lint_yara_x(&rule_with(&strings, "any of them"));
+            codes.sort();
+            let expected: &[&str] = if short {
+                &["SHORT_STRING", "YARA_X_BASE64_TOO_SHORT"]
+            } else {
+                &["SHORT_STRING"]
+            };
+            assert_eq!(codes, expected, "{value} {modifiers}");
+        }
+    }
+}
+
+#[test]
+fn test_anonymous_strings_stay_out_of_reference_checks() {
+    for condition in [
+        "any of them",
+        "all of ($*)",
+        "for all of them : ( $ and filesize < 100 )",
+        "filesize < 100",
+    ] {
+        let strings = "        $ = \"first text\"\n        $ = \"second text\"";
+        let (results, fixed) = lint_content(&rule_with(strings, condition), true);
+        assert!(
+            results.issues.is_empty(),
+            "{condition}: {:?}",
+            results.issues
+        );
+        assert_eq!(fixed, rule_with(strings, condition));
     }
 }
 

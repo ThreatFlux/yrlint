@@ -35,7 +35,10 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     // Check for unused strings (defined but not used in condition)
     if config.warn_unused_strings {
         for string in &rule.strings {
-            if !string.is_private && !rule.string_refs.contains(&string.identifier) {
+            if !string.is_private
+                && !string.is_anonymous()
+                && !rule.string_refs.contains(&string.identifier)
+            {
                 issues.push(LintIssue {
                     rule_name: rule.name.clone(),
                     file_path: rule.source_file.display().to_string(),

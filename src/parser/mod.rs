@@ -62,7 +62,7 @@ pub struct Rule {
 /// Represents a string definition in a YARA rule
 #[derive(Debug, Clone)]
 pub struct StringDefinition {
-    /// String identifier
+    /// String identifier, which is only `$` for an anonymous string
     pub identifier: String,
 
     /// String type (text, hex, regex)
@@ -76,6 +76,13 @@ pub struct StringDefinition {
 
     /// Whether the string is marked as private (prefixed with '_')
     pub is_private: bool,
+}
+
+impl StringDefinition {
+    /// Whether the string has no name, so a condition can only use it in a set
+    pub fn is_anonymous(&self) -> bool {
+        self.identifier == "$"
+    }
 }
 
 /// Types of strings in YARA rules
@@ -466,7 +473,6 @@ fn extract_strings(
     masked_body: &str,
 ) -> Result<(Vec<StringDefinition>, Vec<String>)> {
     let mut strings = Vec::new();
-    let mut has_anonymous_strings = false;
 
     if let Some(section) = find_section(masked_body, "strings") {
         let strings_content = &rule_body[section.clone()];
@@ -494,11 +500,6 @@ fn extract_strings(
                 "{" => (StringType::Hex, &hex_pattern),
                 _ => (StringType::Regex, &regex_pattern),
             };
-
-            if definition[1].is_empty() {
-                has_anonymous_strings = true;
-                continue;
-            }
 
             let identifier = format!("${}", &definition[1]);
             let is_private = identifier.starts_with("$_");
@@ -539,18 +540,16 @@ fn extract_strings(
     for reference in find_string_references(condition) {
         let covered: Vec<_> = strings
             .iter()
-            .map(|string| &string.identifier)
-            .filter(|identifier| reference_covers(&reference, identifier))
+            .filter(|string| reference_covers(&reference, &string.identifier))
             .collect();
 
-        let covers_all = reference == "them" || reference == "$*";
-        if covered.is_empty() && !(covers_all && has_anonymous_strings) {
+        if covered.is_empty() {
             string_refs.push(reference);
             continue;
         }
-        for identifier in covered {
-            if !string_refs.contains(identifier) {
-                string_refs.push(identifier.clone());
+        for string in covered {
+            if !string.is_anonymous() && !string_refs.contains(&string.identifier) {
+                string_refs.push(string.identifier.clone());
             }
         }
     }

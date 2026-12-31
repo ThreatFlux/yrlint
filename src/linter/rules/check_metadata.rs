@@ -14,11 +14,17 @@ const INCONSISTENT_NAMES: [(&str, &str); 3] = [
 pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
     let mut issues = Vec::new();
 
+    // Names to replace, except those that the configuration requires
+    let inconsistent_names: Vec<_> = INCONSISTENT_NAMES
+        .into_iter()
+        .filter(|(old_name, _)| !config.required_meta.iter().any(|name| name == old_name))
+        .collect();
+
     // Check for required metadata fields
     for field in &config.required_meta {
         if !rule.metadata.contains_key(field) {
             // Prefer renaming a field that holds the value over adding an empty one
-            let suggested_fix = INCONSISTENT_NAMES
+            let suggested_fix = inconsistent_names
                 .iter()
                 .find(|(old, new)| new == field && rule.metadata.contains_key(*old))
                 .and_then(|(old, new)| rename_metadata_field(rule, old, new))
@@ -53,7 +59,7 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 
     // Check for metadata field name consistency
     // For example, if 'desc' is used instead of 'description'
-    for (old_name, new_name) in INCONSISTENT_NAMES {
+    for (old_name, new_name) in inconsistent_names {
         if rule.metadata.contains_key(old_name) && !rule.metadata.contains_key(new_name) {
             issues.push(LintIssue {
                 rule_name: rule.name.clone(),

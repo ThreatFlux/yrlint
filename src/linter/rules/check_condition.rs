@@ -81,8 +81,8 @@ fn check_condition_order(rule: &Rule, condition: &str, issues: &mut Vec<LintIssu
     let has_filesize = condition.contains("filesize");
 
     // Check if it has string checks
-    let has_strings = rule
-        .strings
+    let named_strings: Vec<_> = rule.strings.iter().filter(|s| !s.is_anonymous()).collect();
+    let has_strings = named_strings
         .iter()
         .any(|s| condition.contains(&s.identifier));
 
@@ -92,7 +92,7 @@ fn check_condition_order(rule: &Rule, condition: &str, issues: &mut Vec<LintIssu
         // to accurately determine the order of operations
 
         // Check for patterns like "string_check and filesize < X" (string check before filesize)
-        let string_then_filesize = rule.strings.iter().any(|s| {
+        let string_then_filesize = named_strings.iter().any(|s| {
             let pattern = format!(r"{}\s+and\s+filesize", regex::escape(&s.identifier));
             Regex::new(&pattern).unwrap().is_match(condition)
         });

@@ -134,7 +134,8 @@ YRLint stops before it checks or fixes anything.
 `--fix` rewrites the rule files in place. It:
 
 - renames the metadata fields `desc`, `author_name` and `created` to
-  `description`, `author` and `date`, if the rule does not have those yet
+  `description`, `author` and `date`, if the rule does not have those yet and
+  `required_meta` does not list the old name
 - adds other missing required metadata fields with an empty value for you to
   fill in
 - renames an unused string `$name` to `$_name`, which tells YARA and YRLint that
