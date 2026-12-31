@@ -375,6 +375,79 @@ fn test_unused_import() {
 }
 
 #[test]
+fn test_import_does_not_need_a_space() {
+    let content = |import: &str, condition: &str| {
+        format!(
+            "{import}\n{}",
+            rule_with("        $a = \"text\"", condition)
+        )
+    };
+    for (import, line) in [
+        ("import\"pe\"", 1),
+        ("import\t\"pe\"", 1),
+        ("import/* why */\"pe\"", 1),
+        ("/* first */import\n\"pe\"", 1),
+        ("// import\"elf\"\nimport\"pe\"", 2),
+    ] {
+        let (results, _) = lint_content(&content(import, "$a"), false);
+        let lines: Vec<_> = results.issues.iter().map(|i| (&*i.code, i.line)).collect();
+        assert_eq!(lines, [("UNUSED_IMPORT", line)], "{import:?}");
+
+        let used = content(import, "$a and pe.number_of_sections > 1");
+        let (results, _) = lint_content(&used, false);
+        assert!(
+            results.issues.is_empty(),
+            "{import:?}: {:?}",
+            results.issues
+        );
+    }
+
+    let (results, _) = lint_content(&content("import\"other\"", "$a and other.x == 1"), false);
+    assert_eq!(messages(&results, "DISALLOWED_MODULE").len(), 1);
+}
+
+#[test]
+fn test_loop_ranges() {
+    for (condition, code) in [
+        (
+            "$a and for any i in (0..filesize) : ( i > 1 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in(0..filesize-4) : ( i > 1 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for all i in (0..2000) : ( i > 1 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for 2 i in(1 .. 2KB) : ( i > 1 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (0..0x1000) : ( i > 1 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (0..3) : ( for any j in (0..2000) : ( i > j ) )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (0..1024) : ( i > 1 )", None),
+        // Neither range is that of a loop
+        ("for any i in (1..#a) : ( @a[i] < filesize - 4 )", None),
+        (
+            "for all of ($a) : ( $ in (0..2000) ) and $a in (0..filesize)",
+            None,
+        ),
+    ] {
+        let (results, _) = lint_content(&rule_with("        $a = \"text\"", condition), false);
+        let codes: Vec<_> = results.issues.iter().map(|i| &*i.code).collect();
+        assert_eq!(codes, Vec::from_iter(code), "{condition}");
+    }
+}
+
+#[test]
 fn test_import_is_used_only_by_module_access() {
     for (condition, used) in [
         // The string $pe, its offset at the start of a range, count and length
@@ -620,7 +693,12 @@ fn test_base64_length_counts_the_bytes_that_match() {
 #[test]
 fn test_anonymous_strings_are_checked() {
     for (value, short) in [("ab", true), ("abc", false), (r"\x90\x91", true)] {
-        for modifiers in ["base64", "wide base64", "base64wide"] {
+        for modifiers in [
+            "base64",
+            "wide base64",
+            "base64wide",
+            "base64(\"!@#$%^&*(){}[].,|ABCDEFGHIJ\\x09LMNOPQRSTUVWXYZabcdefghijklmnopqrstu\")",
+        ] {
             let strings =
                 format!("        $ = \"{value}\" {modifiers}\n        $ = \"long enough\"");
             let (mut codes, _, _) = lint_yara_x(&rule_with(&strings, "any of them"));

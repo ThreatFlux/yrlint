@@ -427,3 +427,51 @@ fn test_parse_rejects_unfinished_literals_and_comments() {
         assert_eq!(parse_content(&content, "test.yar").unwrap().len(), 1);
     }
 }
+
+#[test]
+fn test_metadata_values_that_are_not_text() {
+    let content = "rule example_rule { meta: a = true b = false c = -5 d = 0x1F e = 12 f = \"\" g=\"x\" condition: true }";
+    let rule = &parse_content(content, "test.yar").unwrap()[0];
+    for (key, value) in [
+        ("a", "true"),
+        ("b", "false"),
+        ("c", "-5"),
+        ("d", "0x1F"),
+        ("e", "12"),
+        ("f", ""),
+        ("g", "x"),
+    ] {
+        assert_eq!(
+            rule.metadata.get(key).map(String::as_str),
+            Some(value),
+            "{key}"
+        );
+    }
+    assert_eq!(rule.metadata.len(), 7);
+}
+
+#[test]
+fn test_string_modifiers() {
+    for (definition, expected) in [
+        (
+            r#""text" xor(0x01-0xff) wide fullword"#,
+            vec!["xor", "wide", "fullword"],
+        ),
+        (
+            r#""text" xor ( 1 - 2 ) /* why */ ascii"#,
+            vec!["xor", "ascii"],
+        ),
+        (r#""text"base64("a)b") wide"#, vec!["base64", "wide"]),
+        (r#""text" nocase"#, vec!["nocase"]),
+        (r#"/text/is nocase wide"#, vec!["i", "s", "nocase", "wide"]),
+        (r#"/text/ nocase"#, vec!["nocase"]),
+        ("{ 01 02 03 04 } private", vec!["private"]),
+        ("{ 01 02 03 04 }", vec![]),
+    ] {
+        let content =
+            format!("rule example_rule {{ strings: $a = {definition} $b = \"next\" condition: any of them }}");
+        let rule = &parse_content(&content, "test.yar").unwrap()[0];
+        assert_eq!(rule.strings[0].modifiers, expected, "{definition}");
+        assert_eq!(rule.strings.len(), 2, "{definition}");
+    }
+}

@@ -266,7 +266,7 @@ fn line_at(content: &str, offset: usize) -> usize {
 /// List the modules a file imports, with their line numbers; `masked` is its
 /// content from `mask_literals`
 pub(crate) fn find_imports(content: &str, masked: &str) -> Vec<(String, usize)> {
-    let module_pattern = Regex::new(r#"\bimport\s+"([^"]*)""#).unwrap();
+    let module_pattern = Regex::new(r#"\bimport\s*"([^"]*)""#).unwrap();
 
     module_pattern
         .captures_iter(masked)
@@ -437,7 +437,8 @@ fn extract_metadata(rule_body: &str, masked_body: &str) -> Result<HashMap<String
 
         // Match key = value pairs in the masked text, and read their values from
         // the same place in the source
-        let kv_regex = r#"([a-zA-Z0-9_]+)\s*=\s*(?:"([^"]*)"|([0-9]+)|true|false)"#;
+        let kv_regex =
+            r#"([a-zA-Z0-9_]+)\s*=\s*(?:"([^"]*)"|(-?\s*[0-9][a-zA-Z0-9.]*|true\b|false\b))"#;
         let kv_pattern = match Regex::new(kv_regex) {
             Ok(re) => re,
             Err(e) => {
@@ -484,12 +485,14 @@ fn extract_strings(
 
         // The start of a definition: $id = and the opening delimiter of its value
         let definition_pattern = compile(r#"\$([a-zA-Z0-9_]*)\s*=\s*(["/{])"#)?;
-        // Text strings: "text" modifiers
-        let text_pattern = compile(r#"^"([^"]*)"\s*([a-z0-9\s]*)"#)?;
+        // Text strings: "text"
+        let text_pattern = compile(r#"^"([^"]*)""#)?;
         // Hex strings: { bytes }
         let hex_pattern = compile(r"^\{([^}]*)\}")?;
-        // Regex strings: /regex/ modifiers
-        let regex_pattern = compile(r"^/([^/]*)/\s*([a-z]*)")?;
+        // Regex strings: /regex/ and its flags
+        let regex_pattern = compile(r"^/([^/]*)/([a-z]*)")?;
+        // The next modifier after a value, with its arguments: xor(0x01-0xff)
+        let modifier_pattern = compile(r"^\s*([a-z0-9]+)(?:\s*\([^)]*\))?")?;
 
         for definition in definition_pattern.captures_iter(masked_content) {
             let Some(delimiter) = definition.get(2) else {
@@ -513,16 +516,13 @@ fn extract_strings(
                     .and_then(|cap| cap.get(index))
                     .map_or(0..0, |m| m.range())
             };
-            let modifiers = match string_type {
-                StringType::Regex => masked_value[group(2)]
-                    .chars()
-                    .map(|c| c.to_string())
-                    .collect(),
-                _ => masked_value[group(2)]
-                    .split_whitespace()
-                    .map(str::to_string)
-                    .collect(),
-            };
+            // Each flag of a regex is a modifier of its own
+            let mut modifiers: Vec<_> = masked_value[group(2)].chars().map(String::from).collect();
+            let mut rest = &masked_value[group(0).end..];
+            while let Some(modifier) = modifier_pattern.captures(rest) {
+                modifiers.push(modifier[1].to_string());
+                rest = &rest[modifier[0].len()..];
+            }
 
             strings.push(StringDefinition {
                 identifier,

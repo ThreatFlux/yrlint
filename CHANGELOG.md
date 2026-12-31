@@ -41,6 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   longer cause issues such as `UNBALANCED_PARENTHESES`.
 - Metadata and string values with an escaped quote or slash are read to their
   end. Length and regex checks used to see only the part before it.
+- `import"pe"` without a space is an import, `true`, `false` and negative numbers
+  are read as metadata values, and string modifiers after one with arguments, such
+  as `xor(1-9) wide`, are read. The first two caused wrong or missing issues.
+- `LARGE_LOOP_CONSTANT` is reported for loops such as `for any i in (0..5000)`,
+  which it never was before. `LARGE_LOOP_RANGE` looks only at the range of a loop.
 - Anonymous strings (`$ = "text"`) get the same checks of their value and modifiers
   as named strings. They were skipped before.
 - A string, regex, hex string or comment without an end is a parse error that

@@ -35,8 +35,12 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 
 /// Check for loops with large iteration ranges
 fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut Vec<LintIssue>) {
+    // The start of the range of a loop: `for any i in (`. No colon comes before it, so
+    // a range after `in` in the body of a loop does not count.
+    let range_start = r"\bfor\b[^:]*?\bin\s*\(";
+
     // Look for for-loops with filesize or large constant as bound
-    let loop_pattern = Regex::new(r"for\s+(?:\w+\s+)?\w+\s+in\s+\(.*?filesize").unwrap();
+    let loop_pattern = Regex::new(&format!("{range_start}[^:]*filesize")).unwrap();
 
     if loop_pattern.is_match(condition) {
         issues.push(LintIssue {
@@ -51,27 +55,40 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
     }
 
     // Also check for large numeric constants in loop bounds
-    let large_constant_pattern = Regex::new(r"for\s+\w+\s+in\s+\(\d+\s*\.\.\s*(\d+)").unwrap();
+    let large_constant_pattern = Regex::new(&format!(
+        r"{range_start}[^:]*?\.\.\s*(0x[0-9a-fA-F]+|\d+)(KB|MB)?\s*\)"
+    ))
+    .unwrap();
 
-    if let Some(captures) = large_constant_pattern.captures(condition) {
-        if let Some(bound) = captures.get(1) {
-            if let Ok(value) = bound.as_str().parse::<usize>() {
-                if value > config.loop_max_size {
-                    issues.push(LintIssue {
-                        rule_name: rule.name.clone(),
-                        file_path: rule.source_file.display().to_string(),
-                        line: rule.line_number,
-                        severity: IssueSeverity::Warning,
-                        code: "LARGE_LOOP_CONSTANT".to_string(),
-                        message: format!(
-                            "Loop uses a large upper bound: {} (max recommended: {})",
-                            value, config.loop_max_size
-                        ),
-                        suggested_fix: None, // No automatic fix, need more context
-                    });
-                }
-            }
-        }
+    let largest_bound = large_constant_pattern
+        .captures_iter(condition)
+        .filter_map(|bound| {
+            let unit = match bound.get(2).map(|unit| unit.as_str()) {
+                Some("KB") => 1024,
+                Some(_) => 1024 * 1024,
+                None => 1,
+            };
+            let value = match bound[1].strip_prefix("0x") {
+                Some(digits) => usize::from_str_radix(digits, 16),
+                None => bound[1].parse(),
+            };
+            value.ok()?.checked_mul(unit)
+        })
+        .max();
+
+    if let Some(value) = largest_bound.filter(|value| *value > config.loop_max_size) {
+        issues.push(LintIssue {
+            rule_name: rule.name.clone(),
+            file_path: rule.source_file.display().to_string(),
+            line: rule.line_number,
+            severity: IssueSeverity::Warning,
+            code: "LARGE_LOOP_CONSTANT".to_string(),
+            message: format!(
+                "Loop uses a large upper bound: {} (max recommended: {})",
+                value, config.loop_max_size
+            ),
+            suggested_fix: None, // No automatic fix, need more context
+        });
     }
 }
 
