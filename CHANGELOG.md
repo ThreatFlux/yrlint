@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `UNDEFINED_STRING` is an error, so a rule that has one now fails the run.
 - Comments, commented-out rules and the contents of literals are no longer read
   as code.
+- The advice to replace `pe.is_pe` gives `uint16(0) == 0x5A4D`. The earlier
+  `uint32(0) == 0x5A4D` does not match PE files.
 - A path that does not exist is an error with exit code 1. YRLint used to report
   "No issues found!".
 - `release.yml` ends the Windows archive's `.sha256` line with LF, like the

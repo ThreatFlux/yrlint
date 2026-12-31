@@ -373,3 +373,13 @@ fn test_unused_import() {
     assert_eq!(issues[0].line, 1);
     assert!(issues[0].message.contains("'pe'"));
 }
+
+#[test]
+fn test_is_pe_advice_uses_a_two_byte_check() {
+    let content =
+        String::from("import \"pe\"\n") + &rule_with("        $a = \"text\"", "pe.is_pe and $a");
+    let (results, _) = lint_content(&content, false);
+    let advice = messages(&results, "UNNECESSARY_MODULE_USE");
+    assert_eq!(advice.len(), 1);
+    assert!(advice[0].contains("'uint16(0) == 0x5A4D'"), "{}", advice[0]);
+}

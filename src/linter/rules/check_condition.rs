@@ -203,7 +203,7 @@ fn check_allowed_modules(rule: &Rule, config: &Config, issues: &mut Vec<LintIssu
     let condition = &rule.condition;
 
     if rule.modules.contains(&"pe".to_string()) && condition.contains("pe.is_pe") {
-        // Suggest using uint32(0) instead of pe.is_pe
+        // Suggest using uint16(0) instead of pe.is_pe
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),
@@ -211,7 +211,7 @@ fn check_allowed_modules(rule: &Rule, config: &Config, issues: &mut Vec<LintIssu
             severity: IssueSeverity::Info,
             code: "UNNECESSARY_MODULE_USE".to_string(),
             message:
-                "Consider using 'uint32(0) == 0x5A4D' instead of 'pe.is_pe' for better performance"
+                "Consider using 'uint16(0) == 0x5A4D' instead of 'pe.is_pe' for better performance"
                     .to_string(),
             suggested_fix: None, // No automatic fix, would need to rewrite the condition
         });
