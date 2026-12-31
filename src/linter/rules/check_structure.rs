@@ -47,7 +47,8 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
     let has_negative_index = masked.match_indices('[').any(|(start, _)| {
         until_closed(&masked[start + 1..])
             .and_then(evaluate)
-            .is_some_and(|index| index.known && index.number < 0)
+            .and_then(|index| index.highest())
+            .is_some_and(|highest| highest < 0)
     });
     if has_negative_index {
         issues.push(LintIssue {

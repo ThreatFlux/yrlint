@@ -1,4 +1,4 @@
-use super::expression::{evaluate, range_bounds, until_closed, FILESIZE_PART};
+use super::expression::{evaluate, range_bounds, until_closed};
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{find_imports, has_includes, mask_literals, Rule};
@@ -43,6 +43,7 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
     // What a loop goes over: `for any i in (`. No colon comes before it, so a range
     // after `in` in the body of a loop does not count.
     let loop_start = Regex::new(r"\bfor\b[^:]*?\bin\s*\(").unwrap();
+    let is_large = |steps| usize::try_from(steps).is_ok_and(|steps| steps > config.loop_max_size);
     let mut over_filesize = false;
     let mut largest_range = 0;
     for start in loop_start.find_iter(condition) {
@@ -54,12 +55,14 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         let (Some(lower), Some(upper)) = (evaluate(lower), evaluate(upper)) else {
             continue;
         };
-        let steps = upper.number.saturating_sub(lower.number);
-        if (lower.filesize || upper.filesize) && steps >= FILESIZE_PART {
-            over_filesize = true;
-        } else if upper.known {
-            // A lower bound that only a scan can tell is usually small
-            largest_range = largest_range.max(steps);
+        let Some(steps) = upper.steps_from(lower) else {
+            continue;
+        };
+        if steps.constant().or(upper.constant()).is_some() {
+            largest_range = largest_range.max(steps.highest().unwrap_or(0));
+        } else if steps.uses_filesize() {
+            // Without a limit, the number of steps grows with the file
+            over_filesize |= steps.highest().is_none_or(is_large);
         }
     }
 
@@ -75,7 +78,7 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         });
     }
 
-    if usize::try_from(largest_range).is_ok_and(|range| range > config.loop_max_size) {
+    if is_large(largest_range) {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),

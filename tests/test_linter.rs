@@ -455,6 +455,34 @@ fn test_loop_ranges() {
             None,
         ),
         ("$a and for any i in (5000 .. 5000 + 16) : ( i > 0 )", None),
+        ("$a and for any i in (0..uint16(6)) : ( i > 0 )", None),
+        ("$a and for any i in (0..filesize & 0xFF) : ( i > 0 )", None),
+        ("$a and for any i in (filesize..100) : ( i > 0 )", None),
+        // As many steps as some file sizes give, though not for all large files
+        (
+            "$a and for any i in (0..filesize % 65536) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize & 0xFFFF) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..math.min(filesize, 5000)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..filesize >> 4) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (filesize \\ 2..filesize) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (1..3) : ( for any j in (i..5000) : ( j > 0 ) )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
         ("$a and for any i in (0..#a + 5000) : ( i > 0 )", None),
         // Bounds that are expressions
         (
@@ -903,6 +931,11 @@ fn test_spaces_do_not_hide_checks() {
     assert!(negative_index("$a and !a[ -1 ] > 0"));
     assert!(negative_index("$a and @a[@a[-1]] > 0"));
     assert!(!negative_index("$a and @a[ -1 + 2] > 0"));
+    // Depends on the file
+    assert!(!negative_index("$a and @a[3 - filesize] > 0"));
+    assert!(!negative_index("$a and @a[filesize - 3] > 0"));
+    assert!(!negative_index("$a and @a[#a - 1] > 0"));
+    assert!(negative_index("$a and @a[-1 - filesize] > 0"));
     assert!(!negative_index("$a and @a[-1 * -1] > 0"));
     assert!(!negative_index(
         "$a and for all i in (1..2) : ( @a[-i + 3] > 0 )"

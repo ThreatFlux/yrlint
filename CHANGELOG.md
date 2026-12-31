@@ -47,9 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `LARGE_LOOP_CONSTANT` is reported for loops such as `for any i in (0..5000)`,
   which it never was before. `LARGE_LOOP_RANGE` looks only at the range of a loop,
   so not at a list of values such as `(1, filesize)`. Both checks work out how far a
-  range goes, for example that `(filesize-16..filesize)` is short.
-- `YARA_X_NEGATIVE_INDEX` works out the whole index: `@a[1 - 2]` is negative and
-  `@a[-1 + 2]` is not.
+  range can go: `(filesize-16..filesize)` is short, `(0..filesize % 65536)` is not.
+- `YARA_X_NEGATIVE_INDEX` works out the whole index: `@a[1 - 2]` is negative,
+  `@a[-1 + 2]` is not, and `@a[3 - filesize]` depends on the file.
 - Anonymous strings (`$ = "text"`) get the same checks of their value and modifiers
   as named strings. They were skipped before.
 - A string, regex, hex string or comment without an end is a parse error that
