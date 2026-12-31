@@ -58,11 +58,12 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
         let Some(steps) = upper.steps_from(lower) else {
             continue;
         };
-        if steps.constant().or(upper.constant()).is_some() {
-            largest_range = largest_range.max(steps.highest().unwrap_or(0));
-        } else if steps.uses_filesize() {
+        let most = steps.highest();
+        if steps.uses_filesize() && steps.constant().is_none() {
             // Without a limit, the number of steps grows with the file
-            over_filesize |= steps.highest().is_none_or(is_large);
+            over_filesize |= most.is_none_or(is_large);
+        } else if steps.constant().or(upper.constant()).is_some() {
+            largest_range = largest_range.max(most.unwrap_or(0));
         }
     }
 

@@ -86,8 +86,8 @@ impl Value {
 
     /// The number of steps from the value `lower` to this one
     pub fn steps_from(self, lower: Self) -> Option<Self> {
-        // Files have no negative offsets, so an unknown start is 0 or more
-        let low = lower.low.or((lower.size == 0).then_some(0));
+        // Files have no negative offsets, so a start of which nothing is known is 0 or more
+        let low = lower.low.or((lower == Self::unknown()).then_some(0));
         self.plus(Value { low, ..lower }.times(-1)?)
     }
 }

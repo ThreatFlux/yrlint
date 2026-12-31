@@ -474,6 +474,23 @@ fn test_loop_ranges() {
             Some("LARGE_LOOP_RANGE"),
         ),
         ("$a and for any i in (filesize..100) : ( i > 0 )", None),
+        // The end is constant, but the number of steps grows with the file
+        (
+            "$a and for any i in (-filesize..0) : ( i < 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (10 - filesize \\ 2..10) : ( i < 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (-(filesize % 16)..0) : ( i < 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (filesize..5000) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
         // As many steps as some file sizes give, though not for all large files
         (
             "$a and for any i in (0..filesize % 65536) : ( i > 0 )",
