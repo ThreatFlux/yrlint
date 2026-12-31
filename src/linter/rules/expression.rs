@@ -23,6 +23,8 @@ struct Term {
     low: Option<i64>,
     high: Option<i64>,
     uses_filesize: bool,
+    /// The limits are only those that any number has after a shift or a division
+    is_any: bool,
 }
 
 /// What the text tells about the value of an integer expression: the sum of a number and
@@ -52,6 +54,7 @@ impl Value {
             low,
             high,
             uses_filesize,
+            is_any: false,
         };
         Value {
             terms: BTreeMap::from([(key, term)]),
@@ -100,6 +103,11 @@ impl Value {
         (low, high)
     }
 
+    /// Whether nothing in the text limits it
+    fn is_any(&self) -> bool {
+        self.limits() == (None, None) || self.terms.values().any(|term| term.is_any)
+    }
+
     pub fn uses_filesize(&self) -> bool {
         self.terms.values().any(|term| term.uses_filesize)
     }
@@ -137,10 +145,9 @@ impl Value {
 
     /// The number of steps from the value `lower` to this one
     pub fn steps_from(&self, lower: Self) -> Option<Self> {
-        let nothing_known =
-            lower.lowest().is_none() && lower.highest().is_none() && !lower.uses_filesize();
+        let nothing_known = lower.is_any() && !lower.uses_filesize();
         let steps = self.clone().plus(lower.times(-1)?)?;
-        if nothing_known && steps.highest().is_none() {
+        if nothing_known && (steps.highest().is_none() || steps.is_any()) {
             // Files have no negative offsets, so such a start is 0 or more
             let key = key_of(&steps);
             return Some(Self::unknown(
@@ -194,13 +201,10 @@ fn with_sign((low, high): Limits, negative: bool) -> Limits {
     }
 }
 
-/// The limits of a value that gets smaller, where those of all numbers are useful ones. A
-/// value that is not known at all can stay so, if the size of the file is not part of it.
+/// The limits of a value that gets smaller, where those of all numbers are useful ones
 fn limits_to_reduce(value: &Value) -> Limits {
-    match (value.lowest(), value.highest()) {
-        (None, None) if !value.uses_filesize() => (None, None),
-        (low, high) => (low.or(Some(i64::MIN)), high.or(Some(i64::MAX))),
-    }
+    let (low, high) = value.limits();
+    (low.or(Some(i64::MIN)), high.or(Some(i64::MAX)))
 }
 
 /// The lowest and the highest result of `\`, which rounds towards 0
@@ -388,12 +392,11 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         sides.sort_unstable();
     }
     let uses_filesize = left.uses_filesize() || right.uses_filesize();
-    Some(Value::unknown(
-        key_of((operator, sides)),
-        low,
-        high,
-        uses_filesize,
-    ))
+    let mut value = Value::unknown(key_of((operator, sides)), low, high, uses_filesize);
+    for term in value.terms.values_mut() {
+        term.is_any = matches!(operator, ">>" | "\\") && left.is_any();
+    }
+    Some(value)
 }
 
 /// Evaluate an expression without comments and literals. `None` means that it is not a

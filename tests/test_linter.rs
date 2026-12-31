@@ -612,7 +612,24 @@ fn test_loop_ranges() {
             "$a and for any i in (0..(filesize - #a) >> 52) : ( i > 0 )",
             Some("LARGE_LOOP_RANGE"),
         ),
+        // Also if the size of the file is another part of the sum
+        (
+            "$a and for any i in (0..(filesize % 16) + ((#a - @a) >> 62)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize % 16) + ((#a - @a) >> 52)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0..(filesize % 16) + (#a - @a) \\ 0x4000000000000000) : ( i > 0 )",
+            None,
+        ),
         // The start of a range that can be any number counts as 0 or more
+        (
+            "$a and for any i in (1..#a) : ( for any j in (((i - #a) >> 1) \\ 2..100) : ( j > 0 ) )",
+            None,
+        ),
         ("$a and for any i in (1..#a) : ( for any j in ((i - #a) >> 1..100) : ( j > 0 ) )", None),
         // So do divisions
         (
