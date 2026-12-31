@@ -75,29 +75,23 @@ impl Value {
     }
 
     fn limits(&self) -> Limits {
-        let (mut low, mut high) = (Some(self.number), Some(self.number));
-        for term in self.terms.values() {
-            let limits = (term.low, term.high);
-            let (term_low, term_high) = if term.factor < 0 {
-                (limits.1, limits.0)
-            } else {
-                limits
-            };
-            for (sum, limit) in [(&mut low, term_low), (&mut high, term_high)] {
-                let Some((so_far, limit)) = sum.zip(limit) else {
-                    *sum = None;
-                    continue;
-                };
-                *sum = limit
-                    .checked_mul(term.factor)
-                    .and_then(|limit| limit.checked_add(so_far));
-                if sum.is_none() {
-                    // More than 64 bits can have any sign
-                    return (None, None);
-                }
-            }
-        }
-        (low, high)
+        let terms = self.terms.values().map(|term| (term.factor.into(), term));
+        let (low, high) = wide_limits(self.number.into(), terms);
+        let narrow = |limit: Option<i128>| limit.map(i64::try_from).transpose();
+        // More than 64 bits can have any sign
+        narrow(low)
+            .and_then(|low| Ok((low, narrow(high)?)))
+            .unwrap_or_default()
+    }
+
+    /// Whether the sum can have more than 64 bits, so that it can have any sign
+    fn can_overflow(&self) -> bool {
+        let terms = self.terms.values().map(|term| (term.factor.into(), term));
+        let (low, high) = wide_limits(self.number.into(), terms);
+        [low, high]
+            .into_iter()
+            .flatten()
+            .any(|limit| i64::try_from(limit).is_err())
     }
 
     pub fn uses_filesize(&self) -> bool {
@@ -136,9 +130,56 @@ impl Value {
     }
 
     /// The number of steps from the value `lower` to this one
-    pub fn steps_from(self, lower: Self) -> Option<Self> {
-        self.plus(lower.times(-1)?)
+    pub fn steps_from(&self, lower: &Self) -> Steps {
+        let mut terms: BTreeMap<u64, (i128, &Term)> = BTreeMap::new();
+        for (value, sign) in [(self, 1), (lower, -1)] {
+            for (key, term) in &value.terms {
+                terms.entry(*key).or_insert((0, term)).0 += sign * i128::from(term.factor);
+            }
+        }
+        terms.retain(|_, (factor, _)| *factor != 0);
+        let uses_filesize = terms.values().any(|(_, term)| term.uses_filesize);
+        let (lowest, highest) =
+            if !terms.is_empty() && (self.can_overflow() || lower.can_overflow()) {
+                (None, None)
+            } else {
+                let number = i128::from(self.number) - i128::from(lower.number);
+                wide_limits(number, terms.into_values())
+            };
+        Steps {
+            lowest,
+            highest,
+            uses_filesize,
+        }
     }
+}
+
+/// The distance between two values, which can need more than 64 bits
+pub struct Steps {
+    /// The lowest and the highest distance in any file, if there is one
+    pub lowest: Option<i128>,
+    pub highest: Option<i128>,
+    pub uses_filesize: bool,
+}
+
+/// The limits of a sum of a number and of terms with their factors
+fn wide_limits<'a>(
+    number: i128,
+    terms: impl Iterator<Item = (i128, &'a Term)>,
+) -> (Option<i128>, Option<i128>) {
+    let mut sum = (Some(number), Some(number));
+    for (factor, term) in terms {
+        let ends = if factor < 0 {
+            (term.high, term.low)
+        } else {
+            (term.low, term.high)
+        };
+        let add = |sum: Option<i128>, end: Option<i64>| {
+            Some(sum?.saturating_add(factor.saturating_mul(end?.into())))
+        };
+        sum = (add(sum.0, ends.0), add(sum.1, ends.1));
+    }
+    sum
 }
 
 fn key_of(part: impl Hash) -> u64 {
@@ -156,7 +197,7 @@ fn key_of_text(text: &str) -> u64 {
     key_of((tokens, place))
 }
 
-type Limits = (Option<i64>, Option<i64>);
+pub type Limits = (Option<i64>, Option<i64>);
 
 /// The limits of the number without its sign, and whether it is negative, if it has the
 /// same sign in every file
@@ -379,9 +420,15 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
 /// Evaluate an expression without comments and literals. `None` means that it is not a
 /// complete integer expression, or has no value.
 pub fn evaluate(text: &str) -> Option<Value> {
+    evaluate_with(text, &Names::new())
+}
+
+/// The same, where the limits of some names are known
+pub fn evaluate_with(text: &str, names: &Names) -> Option<Value> {
     Parser {
         rest: text,
         depth: 0,
+        names,
     }
     .complete()
 }
@@ -426,7 +473,7 @@ pub fn range_bounds(text: &str) -> Option<(&str, &str)> {
 }
 
 /// Split before the first place outside of nested brackets that `found` accepts
-fn split_top_level(text: &str, found: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
+pub fn split_top_level(text: &str, found: impl Fn(&str) -> bool) -> Option<(&str, &str)> {
     let mut depth = 0;
     for (index, character) in text.char_indices() {
         if depth == 0 && found(&text[index..]) {
@@ -451,9 +498,13 @@ const OPERATORS: [&[&str]; 6] = [
     &["*", "\\", "%"],
 ];
 
+/// The lowest and highest values of names, as far as known
+pub type Names<'a> = HashMap<&'a str, Limits>;
+
 struct Parser<'a> {
     rest: &'a str,
     depth: usize,
+    names: &'a Names<'a>,
 }
 
 impl<'a> Parser<'a> {
@@ -466,7 +517,13 @@ impl<'a> Parser<'a> {
     /// The value of an expression inside of this one
     fn nested(&self, text: &str) -> Option<Value> {
         let depth = self.depth + 1;
-        (depth < MAX_DEPTH).then(|| Parser { rest: text, depth }.complete())?
+        let names = self.names;
+        let parser = Parser {
+            rest: text,
+            depth,
+            names,
+        };
+        (depth < MAX_DEPTH).then(|| parser.complete())?
     }
 
     /// Take one of the tokens if it comes next
@@ -495,8 +552,8 @@ impl<'a> Parser<'a> {
     /// The number of offsets in a range, if it is limited
     fn most_matches(&self, range: &str) -> Option<i64> {
         let (lower, upper) = range_bounds(range)?;
-        let steps = self.nested(upper)?.steps_from(self.nested(lower)?)?;
-        Some(steps.highest()?.checked_add(1)?.max(0))
+        let steps = self.nested(upper)?.steps_from(&self.nested(lower)?);
+        i64::try_from(steps.highest?.checked_add(1)?.max(0)).ok()
     }
 
     fn binary(&mut self, level: usize) -> Option<Value> {
@@ -539,9 +596,10 @@ impl<'a> Parser<'a> {
         }
 
         // Counts, offsets and lengths are 0 or more. So is a name, as far as the text tells:
-        // most are loop variables or offsets and sizes that a module gives.
+        // most are offsets and sizes that a module gives.
         let low = Some(0);
         let mut limits = (low, None, false);
+        let after_token = self.rest;
         // The arguments of a call, the index of an item and the members of the result
         loop {
             if token.starts_with('#') && self.take_in() {
@@ -558,6 +616,11 @@ impl<'a> Parser<'a> {
                 let member = OPERAND.find(rest)?;
                 self.rest = &rest[member.end()..];
             } else {
+                if let Some((low, high)) = self.names.get(token) {
+                    if self.rest.len() == after_token.len() {
+                        limits = (*low, *high, false);
+                    }
+                }
                 let key = key_of_text(&rest[..rest.len() - self.rest.len()]);
                 let (low, high, uses_filesize) = limits;
                 return Some(Value::unknown(key, low, high, uses_filesize));

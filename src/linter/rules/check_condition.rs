@@ -1,4 +1,4 @@
-use super::expression::{evaluate, groups, range_bounds};
+use super::loops::{loop_ranges, LoopRange};
 use crate::config::Config;
 use crate::linter::{IssueSeverity, LintIssue};
 use crate::parser::{find_imports, has_includes, mask_literals, Rule};
@@ -40,37 +40,24 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
     let string_name = Regex::new(r"([$#@!])([a-zA-Z0-9_]+)").unwrap();
     let condition = &string_name.replace_all(condition, "${1}_$2");
 
-    // What a loop goes over: `for any i in (`. No colon comes before it, so a range
-    // after `in` in the body of a loop does not count.
-    let loop_start = Regex::new(r"\bfor\b[^:]*?\bin\s*\(").unwrap();
-    let is_large = |steps| usize::try_from(steps).is_ok_and(|steps| steps > config.loop_max_size);
+    let is_large = |steps: i128| steps > config.loop_max_size as i128;
     let mut over_filesize = false;
     let mut largest_range = 0;
-    let groups = groups(condition);
-    for start in loop_start.find_iter(condition) {
-        // It can also be a list of values, which has no bounds
-        let bounds = groups.get(&start.end()).and_then(|text| range_bounds(text));
-        let Some((lower, upper)) = bounds else {
-            continue;
-        };
-        let (Some(lower), Some(upper)) = (evaluate(lower), evaluate(upper)) else {
-            continue;
-        };
-        let has_fixed_end = upper.constant().is_some();
-        let Some(steps) = upper.steps_from(lower) else {
-            continue;
-        };
-        let most = steps.highest();
-        if steps.uses_filesize() && steps.constant().is_none() {
+    for LoopRange {
+        steps,
+        has_fixed_end,
+    } in loop_ranges(condition)
+    {
+        if steps.uses_filesize {
             // Without a limit, the number of steps grows with the file
-            over_filesize |= most.is_none_or(is_large);
+            over_filesize |= steps.highest.is_none_or(is_large);
         } else {
             // Matches and bytes can make a range longer, but only the steps that it has in
             // every file count, unless its end is fixed
             let counted = if has_fixed_end {
-                most.unwrap_or(i64::MAX)
+                steps.highest.unwrap_or(i128::MAX)
             } else {
-                steps.lowest().unwrap_or(0)
+                steps.lowest.unwrap_or(0)
             };
             largest_range = largest_range.max(counted);
         }
@@ -97,7 +84,7 @@ fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut
             code: "LARGE_LOOP_CONSTANT".to_string(),
             message: format!(
                 "Loop goes over a large range: {} (max recommended: {})",
-                if largest_range == i64::MAX {
+                if largest_range == i128::MAX {
                     "no limit".to_string()
                 } else {
                     largest_range.to_string()

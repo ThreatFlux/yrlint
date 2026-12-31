@@ -68,6 +68,11 @@ pub struct Config {
     /// A range that does not use `filesize` and whose end depends on matches or bytes, such
     /// as `(0..#a)` or `(0..uint32(0))`, is flagged only if it is too large in every file,
     /// so it can be larger than this without a warning.
+    ///
+    /// If the end is fixed, the lowest start counts, also below 0: `(int8(0)..1000)` has a
+    /// distance of up to 1128. A start without a limit, as in `(#a - @a..1000)`, gives a
+    /// warning with "no limit" in place of the distance. The variable of an outer loop has
+    /// the limits of its range; other names count as 0 or more.
     #[serde(default = "default_loop_max_size", deserialize_with = "lenient::usize")]
     pub loop_max_size: usize,
 

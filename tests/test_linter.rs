@@ -412,6 +412,8 @@ fn test_large_loop_messages() {
         ("0..5000", "5000"),
         ("int8(0)..1024", "1152"),
         ("#a - @a..1024", "no limit"),
+        ("0..4294967297", "4294967297"),
+        ("-1..9223372036854775807", "9223372036854775808"),
     ] {
         let condition = format!("$a and for any i in ({range}) : ( i > 0 )");
         let (results, _) = lint_content(&rule_with("$a = \"text\"", &condition), false);
@@ -685,6 +687,48 @@ fn test_loop_ranges() {
             "$a and for any i in (#a - @a..1024) : ( i > 0 )",
             Some("LARGE_LOOP_CONSTANT"),
         ),
+        // The start is a variable of a loop around this one
+        (
+            "$a and for any i in (-1..1) : ( for any j in (i..1024) : ( j > 0 ) )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (0..1) : ( for any j in (i..1024) : ( j > 0 ) )", None),
+        ("$a and for any i in (-1..1) : ( for any j in (i..1023) : ( j > 0 ) )", None),
+        (
+            "$a and for any i in (3, -1, 2) : ( for any j in (i..1024) : ( j > 0 ) )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (3, #a) : ( for any j in (i..1024) : ( j > 0 ) )", None),
+        ("$a and for any i in (0..5) : ( for any j in (-i..1019) : ( j > 0 ) )", None),
+        (
+            "$a and for any i in (0..5) : ( for any j in (-i..1020) : ( j > 0 ) )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (int8(0)..0) : ( for any j in (0..5) : ( for any k in (i + j..1000) : ( k > 0 ) ) )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        // The nearest loop with this name counts, and none that has ended
+        (
+            "$a and for any i in (-1..1) : ( for any i in (0..1) : ( for any j in (i..1024) : ( j > 0 ) ) )",
+            None,
+        ),
+        (
+            "$a and for any i in (-1..1) : ( i > 0 ) and for any j in (i..1024) : ( j > 0 )",
+            None,
+        ),
+        ("$a and for any i in (-1..1) : ( for any j in (i.x..1024) : ( j > 0 ) )", None),
+        // The distance needs more than 64 bits
+        (
+            "$a and for any i in (-1..9223372036854775807) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        (
+            "$a and for any i in (-9223372036854775807..9223372036854775807) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
+        ("$a and for any i in (9223372036854775807..-1) : ( i > 0 )", None),
+        ("$a and for any i in (9223372036854775807..-5 - #a) : ( i > 0 )", None),
         // Numbers with a sign
         (
             "$a and for any i in (int8(0)..1024) : ( i > 0 )",
