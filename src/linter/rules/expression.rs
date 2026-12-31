@@ -114,6 +114,11 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
         return Some(Value::number(number));
     }
 
+    let positive = |value: Value| value.lowest().is_some_and(|low| low >= 0);
+    let zero_if_positive = (positive(left) && positive(right)).then_some(0);
+    let limits = |value: Value| value.lowest().zip(value.highest());
+    let largest_size =
+        |value| limits(value).map(|(low, high)| low.saturating_abs().max(high.saturating_abs()));
     let (low, high) = match (operator, left.constant(), right.constant()) {
         ("+", ..) => return left.plus(right),
         ("-", ..) => return left.plus(right.times(-1)?),
@@ -129,19 +134,44 @@ fn operate(operator: &str, left: Value, right: Value) -> Option<Value> {
             let divide = |limit: i64| limit / divisor;
             (left.lowest().map(divide), left.highest().map(divide))
         }
-        ("%", _, Some(divisor)) => {
-            let largest = divisor.saturating_abs() - 1;
-            let positive = left.lowest().is_some_and(|low| low >= 0);
-            (Some(if positive { 0 } else { -largest }), Some(largest))
+        ("\\", ..) => {
+            // The size of the result is at most that of the dividend
+            let size = largest_size(left);
+            (zero_if_positive.or(size.map(|size| -size)), size)
         }
-        // The rest is at most as large as the divisor, which only a scan can tell
-        ("%", ..) => return Some(Value::unknown()),
+        ("%", ..) => {
+            // The size of the result is less than that of the divisor and at most that of
+            // the dividend, whose sign it has
+            let largest = largest_size(right).map(|size| size.saturating_sub(1).max(0));
+            let high = left.highest().map(|high| high.max(0));
+            let low = left.lowest().map(|low| low.min(0));
+            (
+                low.into_iter().chain(largest.map(|size| -size)).max(),
+                high.into_iter().chain(largest).min(),
+            )
+        }
+        ("*", ..) => match (limits(left), limits(right)) {
+            (Some((a, b)), Some((c, d))) => {
+                let mut products = Vec::new();
+                for (first, second) in [(a, c), (a, d), (b, c), (b, d)] {
+                    products.push(first.checked_mul(second)?);
+                }
+                (
+                    products.iter().min().copied(),
+                    products.iter().max().copied(),
+                )
+            }
+            _ => (zero_if_positive, None),
+        },
+        (">>", ..) if positive(left) => (Some(0), left.highest()),
+        ("<<", ..) if positive(left) => {
+            let factor = right.highest().filter(|bits| (0..62).contains(bits));
+            let high = factor.and_then(|bits| left.highest()?.checked_mul(1 << bits));
+            (Some(0), high)
+        }
         ("&" | "|" | "^", ..) => {
-            let limits = [left, right].map(|value| {
-                let positive = value.lowest().is_some_and(|low| low >= 0);
-                value.highest().filter(|_| positive)
-            });
-            match (operator, limits) {
+            let highest = [left, right].map(|value| value.highest().filter(|_| positive(value)));
+            match (operator, highest) {
                 ("&", [Some(a), Some(b)]) => (Some(0), Some(a.min(b))),
                 ("&", [Some(mask), None] | [None, Some(mask)]) => (Some(0), Some(mask)),
                 // No bit above the highest one of both
@@ -404,7 +434,7 @@ mod tests {
             ("(filesize + 8) >> 2", Some(2), None, true),
             ("filesize << 1", Some(0), None, true),
             ("filesize % 10", Some(0), Some(9), true),
-            ("(filesize - 1) % 10", Some(-9), Some(9), true),
+            ("(filesize - 1) % 10", Some(-1), Some(9), true),
             ("-1 - filesize % 10", Some(-10), Some(-1), true),
             ("filesize & 0xF0", Some(0), Some(0xF0), true),
             ("filesize & 5 | 8", Some(0), Some(15), true),
@@ -420,8 +450,27 @@ mod tests {
             ("uint8(filesize - 4)", Some(0), Some(255), false),
             ("uint16be(0) * 2", Some(0), Some(131070), false),
             ("i", None, None, false),
-            ("#a * #a", None, None, false),
-            ("10 % #a", None, None, false),
+            ("#a * #a", Some(0), None, false),
+            ("10 % #a", Some(0), Some(10), false),
+            ("(filesize % 16) % 65536", Some(0), Some(15), true),
+            ("65536 % (filesize % 16)", Some(0), Some(14), true),
+            ("(5 - filesize % 16) % 8", Some(-7), Some(5), true),
+            ("(5 - filesize) % 8", Some(-7), Some(5), true),
+            ("filesize % (filesize + 1)", Some(0), None, true),
+            ("filesize % #a", Some(0), None, true),
+            ("#a % (i + 1)", Some(0), None, false),
+            ("(filesize % 16) \\ #a", Some(0), Some(15), true),
+            ("(filesize % 16) \\ -2", Some(-15), Some(15), true),
+            ("filesize \\ #a", Some(0), None, true),
+            (
+                "(3 - filesize % 16) * uint8(0)",
+                Some(-3060),
+                Some(765),
+                true,
+            ),
+            ("(filesize % 4) << (filesize % 4)", Some(0), Some(24), true),
+            ("(filesize % 16) >> #a", Some(0), Some(15), true),
+            ("1 << #a", Some(0), None, false),
             ("elf.filesize", None, None, false),
             ("pe.sections[0].raw_data_size", None, None, false),
             ("math.abs(-1)", None, None, false),

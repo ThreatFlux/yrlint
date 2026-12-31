@@ -457,6 +457,22 @@ fn test_loop_ranges() {
         ("$a and for any i in (5000 .. 5000 + 16) : ( i > 0 )", None),
         ("$a and for any i in (0..uint16(6)) : ( i > 0 )", None),
         ("$a and for any i in (0..filesize & 0xFF) : ( i > 0 )", None),
+        (
+            "$a and for any i in (0..(filesize % 16) % 65536) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize % 16) * (filesize % 16)) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..(filesize % 16) \\ #a) : ( i > 0 )",
+            None,
+        ),
+        (
+            "$a and for any i in (0..filesize % (filesize + 1)) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
         ("$a and for any i in (filesize..100) : ( i > 0 )", None),
         // As many steps as some file sizes give, though not for all large files
         (
