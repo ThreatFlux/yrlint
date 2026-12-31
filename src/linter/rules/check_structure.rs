@@ -43,7 +43,7 @@ fn check_yara_x_compatibility(rule: &Rule, issues: &mut Vec<LintIssue>) {
     }
 
     // Check for negative array indices (not allowed in YARA-X)
-    if masked.contains("[-") {
+    if Regex::new(r"\[\s*-").unwrap().is_match(&masked) {
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
             file_path: rule.source_file.display().to_string(),

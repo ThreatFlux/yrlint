@@ -440,8 +440,33 @@ fn test_loop_ranges() {
             "for all of ($a) : ( $ in (0..2000) ) and $a in (0..filesize)",
             None,
         ),
+        // Strings that are named like the keyword or the built-in
+        ("$for and $a in (0..5000)", None),
+        (
+            "#for > 1 and @for > 1 and !for > 1 and $a in (0..5000)",
+            None,
+        ),
+        ("$for and $a in (0..filesize)", None),
+        ("$a and for any i in (1..#my_filesize) : ( i > 0 )", None),
+        ("$a and for any i in (1..#filesize) : ( i > 0 )", None),
+        ("$a and for any i in (1..elf.filesize) : ( i > 0 )", None),
+        (
+            "$for and for any i in (#filesize..filesize) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$a and for any i in (0 .. filesize) : ( i > 0 )",
+            Some("LARGE_LOOP_RANGE"),
+        ),
+        (
+            "$for and for any i in (#filesize..5000) : ( i > 0 )",
+            Some("LARGE_LOOP_CONSTANT"),
+        ),
     ] {
-        let (results, _) = lint_content(&rule_with("        $a = \"text\"", condition), false);
+        let strings =
+            "$a = \"text\" $for = \"other text\" $filesize = /third/ $my_filesize = /fourth/";
+        let condition = format!("{condition} and any of them");
+        let (results, _) = lint_content(&rule_with(strings, &condition), false);
         let codes: Vec<_> = results.issues.iter().map(|i| &*i.code).collect();
         assert_eq!(codes, Vec::from_iter(code), "{condition}");
     }
@@ -812,4 +837,29 @@ fn test_parse_error_is_a_file_level_issue_without_a_line() {
     let github = print("github");
     assert!(github.contains(".yar,title=PARSE_ERROR::"), "{github}");
     assert!(github.contains(" on line 1\n"), "{github}");
+}
+
+#[test]
+fn test_spaces_do_not_hide_checks() {
+    let negative_index = |condition| {
+        let (codes, _, _) = lint_yara_x(&rule_with("        $a = \"text\"", condition));
+        codes.contains(&"YARA_X_NEGATIVE_INDEX".to_string())
+    };
+    assert!(negative_index("$a and @a[-1] > 0"));
+    assert!(negative_index("$a and @a[ - 1] > 0"));
+    assert!(!negative_index("$a and @a[1] - 1 > 0"));
+
+    for (condition, found) in [
+        ("$a and pe.is_pe", true),
+        ("$a and pe . is_pe", true),
+        ("$a and pe.is_pe_file and pe.size > 1", false),
+    ] {
+        let content = format!(
+            "import \"pe\"\n{}",
+            rule_with("        $a = \"text\"", condition)
+        );
+        let (results, _) = lint_content(&content, false);
+        let unnecessary = !messages(&results, "UNNECESSARY_MODULE_USE").is_empty();
+        assert_eq!(unnecessary, found, "{condition}");
+    }
 }

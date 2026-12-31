@@ -35,12 +35,20 @@ pub fn check(rule: &Rule, config: &Config) -> Vec<LintIssue> {
 
 /// Check for loops with large iteration ranges
 fn check_large_loops(rule: &Rule, condition: &str, config: &Config, issues: &mut Vec<LintIssue>) {
+    // Leave out the names of strings, which can be keywords such as `$for`
+    let string_name = Regex::new(r"([$#@!])[a-zA-Z0-9_]+").unwrap();
+    let condition = &string_name.replace_all(condition, "$1");
+
     // The start of the range of a loop: `for any i in (`. No colon comes before it, so
     // a range after `in` in the body of a loop does not count.
     let range_start = r"\bfor\b[^:]*?\bin\s*\(";
 
     // Look for for-loops with filesize or large constant as bound
-    let loop_pattern = Regex::new(&format!("{range_start}[^:]*filesize")).unwrap();
+    let loop_pattern = Regex::new(&format!(
+        // The built-in follows `(`, `..` or an operator, not the dot of a member
+        r"{range_start}(?:[^:]*(?:\.\.|[^\w\s.]))?\s*filesize\b"
+    ))
+    .unwrap();
 
     if loop_pattern.is_match(condition) {
         issues.push(LintIssue {
@@ -110,7 +118,7 @@ fn check_condition_order(rule: &Rule, condition: &str, issues: &mut Vec<LintIssu
 
         // Check for patterns like "string_check and filesize < X" (string check before filesize)
         let string_then_filesize = named_strings.iter().any(|s| {
-            let pattern = format!(r"{}\s+and\s+filesize", regex::escape(&s.identifier));
+            let pattern = format!(r"{}\s+and\s+filesize\b", regex::escape(&s.identifier));
             Regex::new(&pattern).unwrap().is_match(condition)
         });
 
@@ -222,8 +230,10 @@ fn check_allowed_modules(
         }
     }
 
+    let is_pe = Regex::new(r"\bpe\s*\.\s*is_pe\b").unwrap();
+
     // Check for unnecessary module usage (e.g., using pe module just for header check)
-    if rule.modules.contains(&"pe".to_string()) && condition.contains("pe.is_pe") {
+    if rule.modules.contains(&"pe".to_string()) && is_pe.is_match(condition) {
         // Suggest using uint16(0) instead of pe.is_pe
         issues.push(LintIssue {
             rule_name: rule.name.clone(),
