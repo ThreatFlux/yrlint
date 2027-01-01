@@ -42,12 +42,13 @@ permissions:
 jobs:
   verify-release-source:
     name: Verify release proposal source
-    # Release only from successful push runs on this repository's main; pull
-    # request runs, fork runs and scheduled runs never start a release.
+    # Release only from push runs on this repository's main; pull request
+    # runs, fork runs and scheduled runs never start a release. The reusable
+    # workflow checks that CI and Security succeeded, and reports a failed one
+    # while a merged version waits for its tag.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      github.event.workflow_run.event == 'push' &&
+      (github.event.workflow_run.event == 'push' &&
       github.event.workflow_run.head_branch == 'main' &&
       github.event.workflow_run.head_repository.full_name == github.repository)
     runs-on: ubuntu-latest
@@ -77,10 +78,6 @@ jobs:
 
           repo="repos/$GITHUB_REPOSITORY"
           candidate="$(git rev-parse HEAD)"
-          if [[ "$(gh api "$repo/commits/main" --jq .sha)" != "$candidate" ]]; then
-            echo "main advanced; skipping $candidate"
-            exit 0
-          fi
 
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
           if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -97,15 +94,29 @@ jobs:
           # The runtime tags a manifest ahead of the latest tag. Require that
           # the candidate is the merge of the proposal and has its exact tree.
           pulls="$(gh api --paginate --slurp "$repo/commits/$candidate/pulls")"
-          proposal_sha="$(jq -er --arg sha "$candidate" --arg repo "$GITHUB_REPOSITORY" --arg tag "$tag" '
+          proposal_sha="$(jq -r --arg sha "$candidate" --arg repo "$GITHUB_REPOSITORY" --arg tag "$tag" '
             [.[][] | select(.merged_at != null and .merge_commit_sha == $sha and
               .base.ref == "main" and .base.repo.full_name == $repo and
               .head.ref == "automation/release" and .head.repo.full_name == $repo and
               .title == ("chore(release): " + $tag)) | .head.sha]
-            | if length == 1 then .[0] else empty end
-          ' <<< "$pulls")" || proposal_sha=''
-          if [[ ! "$proposal_sha" =~ ^[0-9a-f]{40}$ ]] ||
-             [[ "$(gh api "$repo/git/commits/$proposal_sha" --jq .tree.sha)" != "$(git rev-parse 'HEAD^{tree}')" ]]; then
+            | if length == 1 then .[0] else "" end
+          ' <<< "$pulls")"
+          # Read every SHA on its own, so that a failed lookup ends the run
+          # instead of looking like a commit that holds no proposal.
+          proposal_tree=''
+          if [[ -n "$proposal_sha" ]]; then
+            [[ "$proposal_sha" =~ ^[0-9a-f]{40}$ ]]
+            proposal_tree="$(gh api "$repo/git/commits/$proposal_sha" --jq .tree.sha)"
+            [[ "$proposal_tree" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          candidate_tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ "$proposal_tree" != "$candidate_tree" ]]; then
+            main_sha="$(gh api "$repo/commits/main" --jq .sha)"
+            [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$main_sha" != "$candidate" ]]; then
+              echo "::notice::main advanced; $candidate is not a release proposal to tag"
+              exit 0
+            fi
             echo "::error::Refusing to tag $tag at $candidate without an exact merged release proposal. See CONTRIBUTING.md."
             exit 1
           fi
@@ -119,7 +130,7 @@ jobs:
       actions: write
       contents: write
       pull-requests: write
-    uses: ThreatFlux/github_actions/.github/workflows/reusable-auto-release.yml@d4d335dabff8c5ca0462792affc779eae4650f36 # v0.9.0
+    uses: ThreatFlux/github_actions/.github/workflows/reusable-auto-release.yml@68e807e963b9ad8d5b026173f4960621b01c15d2 # v0.9.1
     with:
       bump: ${{ github.event.inputs.version_bump || 'auto' }}
       # Only a manual dispatch can request a dry run; workflow_run always releases.

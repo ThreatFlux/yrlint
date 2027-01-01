@@ -94,11 +94,14 @@ workflow, which builds the binaries, checksums and SBOM, attaches them to the
 release and publishes the crate to crates.io through trusted publishing.
 
 Auto Release tags an untagged manifest version only when the tested commit is
-the merge of its release proposal and has the same file tree. If the source
-check refuses to tag an untagged version, restore the version from the latest
-tag in `Cargo.toml` and `Cargo.lock` through a reviewed pull request. Auto
-Release then recalculates the next version from the unreleased history and
-opens a fresh proposal.
+the merge of its release proposal and has the same file tree. It tags that
+commit also if `main` has moved on by then. If CI or Security fails on it, the
+run names the version and fails, or only warns if both also started for a newer
+commit. Rerun the failed check if the failure was temporary. If it needs a code
+fix, or the source check refuses to tag an untagged version, restore the version
+from the latest tag in `Cargo.toml` and `Cargo.lock` through a reviewed pull
+request. The fix can be part of it. Auto Release then recalculates the next
+version from the unreleased history and opens a fresh proposal.
 
 Publishing to crates.io is switched off until the crate's first publish: the
 repository variable `CRATES_IO_PUBLISH` is `false`, so releases skip that step,
