@@ -94,17 +94,26 @@ jobs:
           # The runtime tags a manifest ahead of the latest tag. Require that
           # the candidate is the merge of the proposal and has its exact tree.
           pulls="$(gh api --paginate --slurp "$repo/commits/$candidate/pulls")"
-          proposal_sha="$(jq -er --arg sha "$candidate" --arg repo "$GITHUB_REPOSITORY" --arg tag "$tag" '
+          proposal_sha="$(jq -r --arg sha "$candidate" --arg repo "$GITHUB_REPOSITORY" --arg tag "$tag" '
             [.[][] | select(.merged_at != null and .merge_commit_sha == $sha and
               .base.ref == "main" and .base.repo.full_name == $repo and
               .head.ref == "automation/release" and .head.repo.full_name == $repo and
               .title == ("chore(release): " + $tag)) | .head.sha]
-            | if length == 1 then .[0] else empty end
-          ' <<< "$pulls")" || proposal_sha=''
-          if [[ ! "$proposal_sha" =~ ^[0-9a-f]{40}$ ]] ||
-             [[ "$(gh api "$repo/git/commits/$proposal_sha" --jq .tree.sha)" != "$(git rev-parse 'HEAD^{tree}')" ]]; then
-            if [[ "$GITHUB_EVENT_NAME" == workflow_run &&
-                  "$(gh api "$repo/commits/main" --jq .sha)" != "$candidate" ]]; then
+            | if length == 1 then .[0] else "" end
+          ' <<< "$pulls")"
+          # Read every SHA on its own, so that a failed lookup ends the run
+          # instead of looking like a commit that holds no proposal.
+          proposal_tree=''
+          if [[ -n "$proposal_sha" ]]; then
+            [[ "$proposal_sha" =~ ^[0-9a-f]{40}$ ]]
+            proposal_tree="$(gh api "$repo/git/commits/$proposal_sha" --jq .tree.sha)"
+            [[ "$proposal_tree" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          candidate_tree="$(git rev-parse 'HEAD^{tree}')"
+          if [[ "$proposal_tree" != "$candidate_tree" ]]; then
+            main_sha="$(gh api "$repo/commits/main" --jq .sha)"
+            [[ "$main_sha" =~ ^[0-9a-f]{40}$ ]]
+            if [[ "$GITHUB_EVENT_NAME" == workflow_run && "$main_sha" != "$candidate" ]]; then
               echo "::notice::main advanced; $candidate is not a release proposal to tag"
               exit 0
             fi
