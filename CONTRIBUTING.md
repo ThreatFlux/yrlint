@@ -90,7 +90,9 @@ title becomes the commit subject on `main`, so give it a
 
 When CI and Security pass for a push to `main` with releasable changes, the Auto
 Release workflow opens or refreshes a pull request bumping the version in
-`Cargo.toml` and `Cargo.lock`. A code owner reviews the proposal before it can
+`Cargo.toml` and `Cargo.lock`. The pull request also dates the `CHANGELOG.md`
+section and shows `yrlint --version` before and after the bump in a comment.
+A code owner reviews the proposal before it can
 merge. Once CI and Security pass on the merged commit, the ThreatFlux automation
 app tags it as `vX.Y.Z` and creates the GitHub release. The tag starts the Release
 workflow, which builds the binaries, checksums and SBOM, attaches them to the
@@ -103,8 +105,13 @@ run names the version and fails, or only warns if both also started for a newer
 commit. Rerun the failed check if the failure was temporary. If it needs a code
 fix, or the source check refuses to tag an untagged version, restore the version
 from the latest tag in `Cargo.toml` and `Cargo.lock` through a reviewed pull
-request. The fix can be part of it. Auto Release then recalculates the next
-version from the unreleased history and opens a fresh proposal.
+request. The fix can be part of it. In the same pull request, remove the section
+of the untagged version from `CHANGELOG.md`, with any link that was added for it.
+Move entries that someone wrote back under `## [Unreleased]`, and add one for the
+fix. Don't move a commit list that Auto Release made, with a commit ID at the end
+of each line: it makes a new one while `## [Unreleased]` is empty. Auto Release
+then recalculates the next version from the unreleased history and opens a fresh
+proposal.
 
 Publishing to crates.io is switched off until the crate's first publish: the
 repository variable `CRATES_IO_PUBLISH` is `false`, so releases skip that step,
@@ -151,8 +158,8 @@ gh workflow run release.yml -f version=X.Y.Z -f dry_run=true
 ```
 
 Add user-facing changes to the `[Unreleased]` section of `CHANGELOG.md` as you
-go, and move them under a `## [X.Y.Z] - YYYY-MM-DD` heading before the release
-is cut. Auto Release writes release notes only from `feat:`, `fix:` and breaking
+go. The release pull request moves them under a `## [X.Y.Z] - YYYY-MM-DD`
+heading. Auto Release writes release notes only from `feat:`, `fix:` and breaking
 change subjects; the Release workflow replaces them with the `## [X.Y.Z]`
 section of `CHANGELOG.md` when one exists.
 
