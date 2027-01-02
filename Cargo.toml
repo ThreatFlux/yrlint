@@ -2,6 +2,8 @@
 name = "yrlint"
 version = "0.1.14"
 edition = "2021"
+# The oldest version that CI builds and tests, and README.md names it too
+rust-version = "1.89.0"
 authors = ["ThreatFlux"]
 description = "A linter for YARA rules that checks for best practices and performance issues"
 license = "MIT"

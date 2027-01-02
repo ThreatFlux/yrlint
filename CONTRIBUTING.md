@@ -13,6 +13,9 @@ Please be respectful and considerate of others when contributing to this project
 3. Create a new branch for your feature: `git checkout -b feature-name`
 4. Install Rust with [rustup](https://rustup.rs/). The toolchain, Clippy and
    rustfmt versions come from `rust-toolchain.toml`.
+   CI also runs the tests with the minimum version, which is `rust-version` in
+   `Cargo.toml`. If a change needs a newer one, update it there, in
+   `.github/workflows/ci.yml` and in `README.md`.
 
 ## Development Workflow
 

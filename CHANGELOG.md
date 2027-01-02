@@ -5,7 +5,14 @@ All notable changes to YRLint will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+Some versions have no section here: 0.1.7, 0.1.8, and 0.1.11 to 0.1.13.
+[GitHub Releases](https://github.com/ThreatFlux/yrlint/releases) has their notes.
+
 ## [Unreleased]
+
+### Added
+- The minimum Rust version, 1.89.0, is in `Cargo.toml` and the README, and CI runs the
+  tests with it. An older Cargo now names that version when it refuses to build YRLint.
 
 ## [0.1.14] - 2026-12-31
 
