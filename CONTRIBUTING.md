@@ -105,10 +105,13 @@ run names the version and fails, or only warns if both also started for a newer
 commit. Rerun the failed check if the failure was temporary. If it needs a code
 fix, or the source check refuses to tag an untagged version, restore the version
 from the latest tag in `Cargo.toml` and `Cargo.lock` through a reviewed pull
-request. In the same pull request, move the entries of the untagged version in
-`CHANGELOG.md` back under `## [Unreleased]`, and remove its heading and any link
-that was added for it. The fix can be part of it. Auto Release then recalculates
-the next version from the unreleased history and opens a fresh proposal.
+request. The fix can be part of it. In the same pull request, remove the section
+of the untagged version from `CHANGELOG.md`, with any link that was added for it.
+Move entries that someone wrote back under `## [Unreleased]`, and add one for the
+fix. Don't move a commit list that Auto Release made, with a commit ID at the end
+of each line: it makes a new one while `## [Unreleased]` is empty. Auto Release
+then recalculates the next version from the unreleased history and opens a fresh
+proposal.
 
 Publishing to crates.io is switched off until the crate's first publish: the
 repository variable `CRATES_IO_PUBLISH` is `false`, so releases skip that step,
