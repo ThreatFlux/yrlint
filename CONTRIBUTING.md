@@ -90,7 +90,9 @@ title becomes the commit subject on `main`, so give it a
 
 When CI and Security pass for a push to `main` with releasable changes, the Auto
 Release workflow opens or refreshes a pull request bumping the version in
-`Cargo.toml` and `Cargo.lock`. A code owner reviews the proposal before it can
+`Cargo.toml` and `Cargo.lock`. The pull request also dates the `CHANGELOG.md`
+section and shows `yrlint --version` before and after the bump in a comment.
+A code owner reviews the proposal before it can
 merge. Once CI and Security pass on the merged commit, the ThreatFlux automation
 app tags it as `vX.Y.Z` and creates the GitHub release. The tag starts the Release
 workflow, which builds the binaries, checksums and SBOM, attaches them to the
@@ -151,8 +153,8 @@ gh workflow run release.yml -f version=X.Y.Z -f dry_run=true
 ```
 
 Add user-facing changes to the `[Unreleased]` section of `CHANGELOG.md` as you
-go, and move them under a `## [X.Y.Z] - YYYY-MM-DD` heading before the release
-is cut. Auto Release writes release notes only from `feat:`, `fix:` and breaking
+go. The release pull request moves them under a `## [X.Y.Z] - YYYY-MM-DD`
+heading. Auto Release writes release notes only from `feat:`, `fix:` and breaking
 change subjects; the Release workflow replaces them with the `## [X.Y.Z]`
 section of `CHANGELOG.md` when one exists.
 
