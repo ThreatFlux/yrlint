@@ -42,6 +42,13 @@ and musl, arm64), macOS (arm64, x86_64) and Windows (x86_64), each with a
 `.sha256` checksum file, plus one CycloneDX SBOM for the release. Download them
 from the [releases page](https://github.com/ThreatFlux/yrlint/releases).
 
+### Minimum Rust version
+
+Building YRLint needs Rust 1.89 or newer, with the dependency versions in
+`Cargo.lock`. Use `--locked`, as the commands below do: without it, Cargo can
+choose newer dependencies that need a newer Rust. CI runs all tests with 1.89.0.
+The prebuilt binaries need no Rust.
+
 ### With Cargo, from Git
 
 ```bash
@@ -56,9 +63,10 @@ cd yrlint
 cargo build --release --locked
 ```
 
-The binary will be available at `target/release/yrlint`. The project is built
-and tested with the Rust version pinned in
-[`rust-toolchain.toml`](rust-toolchain.toml).
+The binary will be available at `target/release/yrlint`. In the clone, `rustup`
+uses the version pinned in [`rust-toolchain.toml`](rust-toolchain.toml), with
+which releases are built. To build with an older one, name it, for example
+`cargo +1.89.0 build --release --locked`.
 
 ### From crates.io
 
